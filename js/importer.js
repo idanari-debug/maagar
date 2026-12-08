@@ -157,6 +157,7 @@ export async function readFile(file) {
   if (name.endsWith('.pdf')) throw new Error('קובץ פי די אף עוד לא נקרא כאן. הורד מאתר ישראכרט את פירוט העסקאות כקובץ אקסל, או העלה את הפי די אף לסקיל בקלוד וקבל ממנו קובץ טבלה.');
   if (name.endsWith('.json')) {
     const j = JSON.parse(await file.text());
+    if (j && j.type === 'maagar-plans') return { kind: 'plans', data: j };
     if (!j || j.type !== 'maagar-starter') throw new Error('זו לא חבילת פתיחה של המאגר');
     return { kind: 'starter', data: j };
   }

@@ -365,6 +365,7 @@ function vSheet() {
     return sheet(sh.id ? 'קופה' : 'קופה חדשה', `<form data-form="fund" style="display:flex;flex-direction:column;gap:12px">
       <div class="field"><label for="fn">שם</label><input class="inp" id="fn" name="name" value="${esc(f.name || '')}" required></div>
       <div class="grid2"><div class="field"><label for="ft">יעד (₪)</label><input class="inp num" id="ft" name="target" inputmode="numeric" value="${f.target || ''}"></div><div class="field"><label for="fs">כבר בצד (₪)</label><input class="inp num" id="fs" name="saved" inputmode="numeric" value="${f.saved || ''}"></div></div>
+      ${f.icon === 'plane' ? '<p class="hint">בחו״ל: בכרטיס בהצדעה עמלת המט״ח היא 3%, כלומר 30 ₪ על כל 1,000 ₪. כדאי לבדוק לפני הנסיעה מה העמלה בישראכרט, ולשלם בכרטיס הזול יותר. בבהצדעה יש גם 5 ימי ביטוח נסיעות בלי תשלום, שכדאי לבדוק מול הביטוח שתקנה.</p>' : ''}
       <div class="field"><label for="fd">מתי צריך את הכסף</label><input class="inp" id="fd" name="due" type="month" value="${esc(f.due || '')}"></div>
       <button class="btn pri full" type="submit">שמירה</button>
       ${sh.id ? `<div class="grid2"><button class="btn" type="button" data-a="fundDone">${f.done ? 'החזרה לפעילות' : 'הקופה הושלמה'}</button><button class="btn danger" type="button" data-a="fundDel">מחיקה</button></div>` : ''}</form>`);
@@ -711,7 +712,7 @@ const A = {
   rkDone() { if (!document.getElementById('rkok').checked) return toast('סמן שמירה לפני שממשיכים'); ui.recoveryKey = null; enterMain(); },
   async importGo() {
     const p = ui.sheet.preview; ui.busy = true; render();
-    try { const n = await store.applyImport(p.apply); ui.busy = false; ui.sheet = null; ui.tab = 'tx'; ui.txView = 'list'; ui.txMonth = p.month || ui.txMonth; render(); toast('יובאו ' + n + ' רשומות'); }
+    try { const n = await store.applyImport(p.apply); ui.busy = false; ui.sheet = null; ui.tab = p.apply.create && p.apply.create.length || p.apply.replace ? 'tx' : 'runway'; ui.txView = 'list'; ui.txMonth = p.month || ui.txMonth; render(); toast('יובאו ' + n + ' רשומות'); }
     catch (e) { fail(e); }
   }
 };
@@ -722,6 +723,12 @@ async function onImport(file) {
   try {
     const r = await IMP.readFile(file);
     const s = S(), txs = store.txs();
+    if (r.kind === 'plans') {
+      const have = new Set((s.plans || []).map(p => p.date + '|' + p.name));
+      const add = (r.data.plans || []).filter(p => p && p.name && p.date && Number(p.amount) > 0 && !have.has(p.date + '|' + p.name)).map(p => ({ id: store.uid(), name: M.normMerchant(p.name).slice(0, 60), date: String(p.date).slice(0, 10), amount: Math.abs(Number(p.amount)), dir: p.dir === 'in' ? 'in' : 'out', sure: p.sure !== false }));
+      ui.sheet = { type: 'import', preview: { month: null, lines: ['<b>אירועים מהיומן</b>', esc(add.length + ' אירועים חדשים'), ...add.map(p => esc(p.name + ' · ' + dayLabel(p.date) + ' · ' + (p.dir === 'in' ? 'הכנסה ' : 'הוצאה ') + fmt(p.amount) + ' ₪'))], warn: '', apply: { create: [], settingsPatch: { plans: (s.plans || []).concat(add) } } } };
+      return render();
+    }
     if (r.kind === 'starter') {
       const st = r.data;
       const have = new Set(txs.map(t => t.date + '|' + t.amount + '|' + M.ruleKey(t.merchant)));
@@ -862,6 +869,7 @@ const F = {
     else out.push('המפלס נשאר מעל הקו האדום.');
     const n = Math.max(1, monthsBetween(M.ym(M.today()), sh.m) + 1);
     const per = Math.ceil(sh.price / n);
+    if (sh.price >= 200) out.push('לפני הקנייה: אם החנות היא רשת שמכבדת את הכרטיס הנטען של בהצדעה, טעינה מראש בהנחה של 15% חוסכת כאן בערך ' + fmt(sh.price * 0.15) + ' ₪. הרשימה באתר של בהצדעה.');
     out.push(n > 1 ? 'כדי שהקנייה לא תוריד את המפלס, צריך לחסוך עבורה ' + fmt(per) + ' ₪ בחודש במשך ' + n + ' חודשים.' : 'זו קנייה של החודש הזה, והיא יורדת ישר מהמאגר.');
     sh.result = out; render();
   }
