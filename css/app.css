@@ -179,3 +179,8 @@ input,select,textarea{font:inherit;color:inherit}
 .badge{font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:var(--tint);color:var(--water)}
 .badge.warn{background:var(--warn-bg);color:var(--warn-ink)}
 .badge.bad{background:var(--bad-bg);color:var(--bad)}
+
+/* מרגיש כמו אפליקציה: אין סימון טקסט, תפריט לחיצה ארוכה או גרירה של תמונות על הממשק. שדות נשארים רגילים. */
+body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea,select,.rk,code{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+img,svg{-webkit-user-drag:none;user-drag:none}

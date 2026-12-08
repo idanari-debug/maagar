@@ -3,6 +3,7 @@ import * as api from './api.js';
 import * as C from './crypto.js';
 import { CONFIG } from './config.js';
 import * as M from './model.js';
+import * as IB from './inbox.js';
 import { kv, docsCache, outbox, wipeLocal } from './db.js';
 
 let key = null;
@@ -165,7 +166,7 @@ async function putDocs(list) {
 export function settings() {
   let best = null;
   for (const d of S.docs.values()) if (d.data.type === 'settings' && !d.deleted_at && (!best || (d.data.editedAt || '') > (best.data.editedAt || ''))) best = d;
-  return best ? Object.assign(M.defaultSettings(), best.data) : null;
+  return best ? M.cleanSettings(best.data) : null;
 }
 function settingsId() {
   for (const d of S.docs.values()) if (d.data.type === 'settings' && !d.deleted_at) return d.id;
@@ -176,8 +177,8 @@ export async function saveSettings(patch) {
   await putDocs([{ id: settingsId(), data: Object.assign({}, cur, patch, { type: 'settings' }) }]);
 }
 
-export const txs = () => [...S.docs.values()].filter(d => d.data.type === 'tx' && !d.deleted_at).map(d => Object.assign({ id: d.id }, d.data));
-export const tx = id => { const d = S.docs.get(id); return d && d.data.type === 'tx' && !d.deleted_at ? Object.assign({ id }, d.data) : null; };
+export const txs = () => [...S.docs.values()].filter(d => d.data.type === 'tx' && !d.deleted_at).map(d => M.cleanTx(Object.assign({ id: d.id }, d.data))).filter(Boolean);
+export const tx = id => { const d = S.docs.get(id); return d && d.data.type === 'tx' && !d.deleted_at ? M.cleanTx(Object.assign({ id }, d.data)) : null; };
 
 export async function saveTx(t) {
   const id = t.id || uid();
@@ -187,8 +188,54 @@ export async function saveTx(t) {
   await putDocs([{ id, data }]);
   return id;
 }
+// ---------- תיבת אפל פיי ----------
+// המפתח הפרטי נשמר כמסמך מוצפן בכספת. השרת מחזיק רק את הציבורי ואת גיבוב הקוד.
+const inboxDoc = () => { for (const d of S.docs.values()) if (d.data.type === 'inboxkey' && !d.deleted_at) return d; return null; };
+export const inboxOn = () => !!inboxDoc();
+export async function inboxEnable() {
+  const ib = await IB.newInbox();
+  const d = inboxDoc();
+  await putDocs([{ id: d ? d.id : uid(), data: { type: 'inboxkey', priv: ib.priv, pub: ib.pub, at: new Date().toISOString() } }]);
+  await flush();
+  if (S.pending) throw new Error('אין חיבור לשרת. נסה שוב כשיש קליטה');
+  await api.putInboxKey({ owner: (api.currentUser() || {}).id, token_hash: ib.hash, pub_jwk: JSON.stringify(ib.pub) });
+  return ib.token;
+}
+export async function inboxDisable() {
+  const d = inboxDoc(); if (!d) return;
+  // מחליפים את הקוד והמפתח בשרת בערכים אקראיים שאף אחד לא מחזיק, ואז מוחקים את המפתח הפרטי
+  const dead = await IB.newInbox();
+  await api.putInboxKey({ owner: (api.currentUser() || {}).id, token_hash: dead.hash, pub_jwk: JSON.stringify(dead.pub) });
+  await putDocs([{ id: d.id, data: d.data, deleted: true }]);
+}
+// אוספים מהתיבה: פותחים, שומרים כתנועה בכספת, ורק אחרי שהיא עלתה מוחקים מהתיבה
+export async function inboxPull() {
+  const d = inboxDoc(); if (!d || !key) return { n: 0 };
+  const srv = await api.getInboxKey();
+  if (!srv || !IB.samePub(JSON.parse(srv.pub_jwk || 'null'), d.data.pub)) return { n: 0, warn: 'המפתח של תיבת אפל פיי בשרת לא תואם לזה שבכספת. התיבה הושבתה. כדאי להפעיל אותה מחדש בהגדרות.' };
+  const rows = await api.listInbox();
+  if (!rows || !rows.length) return { n: 0 };
+  const s = settings() || M.defaultSettings();
+  const add = [], done = [];
+  for (const r of rows) {
+    try {
+      const p = await IB.open(d.data.priv, r.enc);
+      const t = M.cleanTx({ date: String(p.at || r.created_at).slice(0, 10), amount: p.a, merchant: p.m || 'אפל פיי', wallet: 'isracard', source: 'applepay', kind: 'var', note: '' });
+      if (!t || !(t.amount > 0)) { done.push(r.id); continue; }
+      const g = M.categorize(s, t.merchant); if (g) { t.cat = g.cat; t.kind = g.kind; }
+      // מזהה התנועה = מזהה הפריט בתיבה, כך שאיסוף כפול לא יוצר כפילות
+      if (!S.docs.has(r.id)) add.push({ id: r.id, data: Object.assign({ type: 'tx' }, t) });
+      done.push(r.id);
+    } catch (e) { /* פריט שלא נפתח נשאר בתיבה ונמחק לבד אחרי 30 יום */ }
+  }
+  if (add.length) { await putDocs(add); await flush(); }
+  if (S.pending) return { n: 0 };
+  await api.deleteInbox(done);
+  return { n: add.length };
+}
+
 // הכנסות: מסמך נפרד לכל הכנסה, מוצפן כמו כל השאר
-export const incs = () => [...S.docs.values()].filter(d => d.data.type === 'inc' && !d.deleted_at).map(d => Object.assign({ id: d.id }, d.data));
+export const incs = () => [...S.docs.values()].filter(d => d.data.type === 'inc' && !d.deleted_at).map(d => M.cleanInc(Object.assign({ id: d.id }, d.data))).filter(Boolean);
 export async function saveInc(i) {
   const id = i.id || uid();
   const data = Object.assign({}, i, { type: 'inc', amount: M.r2(Number(i.amount)), from: M.normMerchant(i.from) }); delete data.id;

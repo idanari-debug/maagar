@@ -116,6 +116,23 @@ export async function upsertDocs(rows) {
   return parse(await req('/rest/v1/money_docs', { method: 'POST', headers: UPSERT, body: JSON.stringify(rows) }));
 }
 
+// ---------- תיבת אפל פיי ----------
+export async function getInboxKey() {
+  const b = await parse(await req('/rest/v1/money_inbox_keys?select=token_hash,pub_jwk,created_at'));
+  return b && b[0] || null;
+}
+export async function putInboxKey(row) {
+  return parse(await req('/rest/v1/money_inbox_keys', { method: 'POST', headers: UPSERT, body: JSON.stringify(row) }));
+}
+export async function listInbox() {
+  return parse(await req('/rest/v1/money_inbox?select=id,enc,created_at&order=created_at.asc&limit=300'));
+}
+export async function deleteInbox(ids) {
+  if (!ids.length) return;
+  return parse(await req('/rest/v1/money_inbox?id=in.(' + ids.map(encodeURIComponent).join(',') + ')', { method: 'DELETE', headers: { Prefer: 'return=minimal' } }));
+}
+export const inboxUrl = () => CONFIG.url + '/functions/v1/maagar-inbox';
+
 // ---------- אימות דו־שלבי (אותו חשבון כמו במגירה) ----------
 export async function getUser() { return parse(await req('/auth/v1/user')); }
 export async function verifiedFactors() {

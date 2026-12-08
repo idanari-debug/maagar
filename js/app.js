@@ -6,6 +6,8 @@ import * as IMP from './importer.js';
 import * as PK from './passkey.js';
 import { kv } from './db.js';
 
+// לא נפתחים בתוך מסגרת של אתר אחר (הגנה מהטמעה, כי בגיטהאב אי אפשר לשלוח כותרת שחוסמת את זה)
+if (window.top !== window.self) { document.documentElement.innerHTML = ''; throw new Error('framed'); }
 const root = document.getElementById('root');
 const $ = s => root.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -65,7 +67,7 @@ function fail(e) { console.error(e); ui.busy = false; toast(e && e.message ? e.m
 const greet = () => { const h = new Date().getHours(); return h < 5 ? 'לילה טוב' : h < 12 ? 'בוקר טוב' : h < 17 ? 'צהריים טובים' : h < 21 ? 'ערב טוב' : 'לילה טוב'; };
 const dayLabel = d => { const t = M.today(); if (d === t) return 'היום'; const y = new Date(); y.setDate(y.getDate() - 1); if (d === M.iso(y)) return 'אתמול'; const [yy, mm, dd] = d.split('-'); return Number(dd) + '.' + Number(mm) + (yy !== t.slice(0, 4) ? '.' + yy.slice(2) : ''); };
 const walletName = k => (M.WALLETS.find(w => w.k === k) || { name: '' }).name;
-const SRC = { manual: '', applepay: 'אפל פיי', bit: 'ביט', import: 'מהדוח' };
+const SRC = { manual: '', applepay: 'אפל פיי', bit: 'ביט', import: 'מהדוח', inbox: 'אפל פיי' };
 
 // ---------- רינדור ----------
 function render() {
@@ -138,8 +140,8 @@ function vRecover() {
 // ---------- מבנה ראשי ----------
 function vMain() {
   const body = ui.tab === 'tx' ? vTx() : ui.tab === 'funds' ? vFunds() : ui.tab === 'runway' ? vRunway() : vHome();
-  const tab = (k, label, icon) => `<button class="nv ${ui.tab === k ? 'on' : ''}" data-a="tab" data-k="${k}" ${ui.tab === k ? 'aria-current="page"' : ''}>${ic(icon, 22)}${label}</button>`;
-  return `<div class="app"><main class="main" id="main">${store.S.warning ? '<div class="alert bad">' + esc(store.S.warning) + '</div>' : ''}${body}</main>
+  const tab = (k, label, icon) => `<button class="nv ${ui.tab === k ? 'on' : ''}" data-a="tab" data-k="${esc(k)}" ${ui.tab === k ? 'aria-current="page"' : ''}>${ic(icon, 22)}${label}</button>`;
+  return `<div class="app"><main class="main" id="main">${store.S.warning ? '<div class="alert bad">' + esc(store.S.warning) + '</div>' : ''}${ui.inboxWarn ? '<div class="alert bad">' + esc(ui.inboxWarn) + '</div>' : ''}${body}</main>
   <nav class="nav" aria-label="ניווט">${tab('home', 'מאגר', 'wave')}${tab('tx', 'תנועות', 'list')}<button class="drop" data-a="add" aria-label="טיפה חדשה">${DROP()}</button>${tab('funds', 'קופות', 'pool')}${tab('runway', 'מסלול', 'trend')}</nav></div>`;
 }
 
@@ -179,7 +181,7 @@ function vHome() {
     <button class="card" data-a="advisor" style="all:unset;cursor:pointer;flex:1;background:var(--surf);border:1px solid var(--line);border-radius:18px;padding:12px 14px"><p class="stat-k">ציון כלכלי</p><p class="stat-v num">${sc.total}</p><p class="stat-n" style="color:${sc.total >= 70 ? 'var(--ok)' : sc.total >= 50 ? 'var(--warn-ink)' : 'var(--bad)'}">${sc.total >= 80 ? 'מצוין' : sc.total >= 70 ? 'טוב' : sc.total >= 50 ? 'צריך תשומת לב' : 'דורש טיפול'}</p></button>
   </div>`;
   const al = M.alerts(s, txs).filter(a => !ui.dismissed.has(m + a.k) && !String(a.k).startsWith('over:'));
-  const alertsH = al.slice(0, 3).map(a => `<div class="alert ${a.lvl === 'bad' ? 'bad' : ''}" role="status">${ic('alert', 18)}<div><b>${esc(a.title)}</b>${esc(a.text)}</div>${a.cid ? `<button class="x" data-a="priceUpd" data-id="${esc(a.cid)}" data-v="${a.amount}">עדכון</button>` : ''}<button class="x" data-a="dismiss" data-k="${esc(a.k)}" aria-label="הבנתי">הבנתי</button></div>`).join('');
+  const alertsH = al.slice(0, 3).map(a => `<div class="alert ${a.lvl === 'bad' ? 'bad' : ''}" role="status">${ic('alert', 18)}<div><b>${esc(a.title)}</b>${esc(a.text)}</div>${a.cid ? `<button class="x" data-a="priceUpd" data-id="${esc(a.cid)}" data-v="${esc(a.amount)}">עדכון</button>` : ''}<button class="x" data-a="dismiss" data-k="${esc(a.k)}" aria-label="הבנתי">הבנתי</button></div>`).join('');
   const cats = M.activeCats(s).filter(c => c.cap > 0 || (M.spentByCat(txs, m)[c.k] || 0) > 0).map(c => ({ c, p: M.pace(s, txs, c) }));
   const rank = x => (x.p.status === 'over' ? 3 : x.p.status === 'warn' ? 2 : 0) + x.p.ratio;
   cats.sort((a, b) => rank(b) - rank(a));
@@ -220,7 +222,7 @@ function catRow(c, p, wv) {
   else if (p.status === 'over') note = 'חרגת ב־' + fmt(p.spent - p.cap) + ' ₪';
   else if (p.status === 'warn') note = 'בקצב הזה: ' + fmt(p.projected) + ' ₪';
   const mcls = p.status === 'over' ? 'bad' : (p.status === 'warn' || (wv && wv.visits <= 1)) ? 'warn' : '';
-  return `<button class="li" data-a="catTx" data-k="${c.k}"><span class="tl ${tlc}">${ic(c.icon)}</span><span class="grow"><span class="t"><span>${esc(c.name)}</span><span class="num">${fmt(p.spent)} <span class="of">/ ${fmt(p.cap)}</span></span></span>
+  return `<button class="li" data-a="catTx" data-k="${esc(c.k)}"><span class="tl ${tlc}">${ic(c.icon)}</span><span class="grow"><span class="t"><span>${esc(c.name)}</span><span class="num">${fmt(p.spent)} <span class="of">/ ${fmt(p.cap)}</span></span></span>
     <span class="bar ${cls}" style="display:block"><i style="width:${Math.min(100, p.cap ? p.spent / p.cap * 100 : 0).toFixed(1)}%"></i></span>${note ? `<p class="m ${mcls}">${esc(note)}</p>` : ''}</span></button>`;
 }
 
@@ -254,7 +256,7 @@ function vTx() {
 function txRow(t) {
   const s = S(), c = t.cat ? M.catOf(s, M.effCat(t)) : null;
   const bits = [c ? c.name : 'לא מסווג', walletName(t.wallet), SRC[t.source] || '', t.kind === 'once' ? 'חד־פעמי' : t.kind === 'fixed' ? 'קבוע' : ''].filter(Boolean);
-  return `<button class="li" data-a="editTx" data-id="${t.id}"><span class="tl ${c ? '' : 'warn'}">${ic(c ? c.icon : 'alert')}</span><span class="grow"><span class="t"><span>${esc(t.merchant)}</span><span class="amt ${t.amount < 0 ? 'neg' : ''}">${fmt(t.amount, t.amount % 1 ? 2 : 0)} ₪</span></span><p class="m">${esc(bits.join(' · '))}${t.note ? ' · ' + esc(t.note) : ''}</p></span></button>`;
+  return `<button class="li" data-a="editTx" data-id="${esc(t.id)}"><span class="tl ${c ? '' : 'warn'}">${ic(c ? c.icon : 'alert')}</span><span class="grow"><span class="t"><span>${esc(t.merchant)}</span><span class="amt ${t.amount < 0 ? 'neg' : ''}">${fmt(t.amount, t.amount % 1 ? 2 : 0)} ₪</span></span><p class="m">${esc(bits.join(' · '))}${t.note ? ' · ' + esc(t.note) : ''}</p></span></button>`;
 }
 
 function vFixed(s, all) {
@@ -264,7 +266,7 @@ function vFixed(s, all) {
   const al = M.alerts(s, all).filter(a => /^(price|back|fam|new|max)/.test(a.k));
   const grp = (title, list) => list.length ? `<p class="day">${title}</p><div class="list">${list.map(c => `<button class="li" data-a="editCommit" data-id="${esc(c.id)}"><span class="tl ${c.status === 'cancelled' ? '' : ''}">${ic(M.catOf(s, c.cat).icon)}</span><span class="grow"><span class="t"><span>${esc(c.name)}</span><span class="amt">${c.monthly ? fmt(c.monthly) + ' ₪' : '—'}</span></span><p class="m">${esc([M.catOf(s, c.cat).name, c.payer === 'family' ? 'משולם ע״י בן משפחה' : c.payer === 'unknown' ? 'משלם לא ידוע' : '', c.note].filter(Boolean).join(' · '))}</p></span></button>`).join('')}</div>` : '';
   return `<div class="card"><p class="stat-k">יוצא ממך כל חודש בהתחייבויות</p><p class="stat-v num">${fmt(sum)} ₪</p><p class="stat-n sub">${mine.length} התחייבויות פעילות</p></div>`
-    + al.map(a => `<div class="alert ${a.lvl === 'bad' ? 'bad' : ''}">${ic('alert', 18)}<div><b>${esc(a.title)}</b>${esc(a.text)}</div>${a.cid ? `<button class="x" data-a="priceUpd" data-id="${esc(a.cid)}" data-v="${a.amount}">עדכון</button>` : ''}${a.merchant ? `<button class="x" data-a="newCommitFrom" data-m="${esc(a.merchant)}" data-v="${a.amount}" data-c="${esc(a.cat || '')}">הוספה</button>` : ''}</div>`).join('')
+    + al.map(a => `<div class="alert ${a.lvl === 'bad' ? 'bad' : ''}">${ic('alert', 18)}<div><b>${esc(a.title)}</b>${esc(a.text)}</div>${a.cid ? `<button class="x" data-a="priceUpd" data-id="${esc(a.cid)}" data-v="${esc(a.amount)}">עדכון</button>` : ''}${a.merchant ? `<button class="x" data-a="newCommitFrom" data-m="${esc(a.merchant)}" data-v="${esc(a.amount)}" data-c="${esc(a.cat || '')}">הוספה</button>` : ''}</div>`).join('')
     + grp('פעילים', mine) + grp('משולמים ע״י אחרים או לא ידוע', cs.filter(c => c.payer !== 'me' && c.status === 'active')) + grp('בוטלו', cs.filter(c => c.status === 'cancelled'))
     + `<button class="btn full" data-a="newCommit">+ התחייבות חדשה</button>`;
 }
@@ -348,23 +350,23 @@ function vSheet() {
   }
   if (sh.type === 'savings') return sheet('החיסכון', `<form data-form="savings" style="display:flex;flex-direction:column;gap:12px">
     <p class="hint">הסכום נשמר רק בכספת המוצפנת שלך, ולא עובר בשום שיחה ובשום שרת בטקסט גלוי.</p>
-    <div class="field"><label for="sv">כמה כסף יש לך היום בחיסכון (₪)</label><input class="inp num" id="sv" name="sv" inputmode="decimal" value="${s.savings != null ? s.savings : ''}" required></div>
-    <div class="grid2"><div class="field"><label for="ip">הכנסה חלקית בחודש</label><input class="inp num" id="ip" name="ip" inputmode="numeric" value="${s.income.partial}"></div><div class="field"><label for="it">הכנסת יעד בחודש</label><input class="inp num" id="it" name="it" inputmode="numeric" value="${s.income.target}"></div></div>
-    <div class="field"><label for="rl">הקו האדום: כמה חודשים של ביטחון</label><input class="inp num" id="rl" name="rl" inputmode="numeric" value="${s.redLine}"></div>
+    <div class="field"><label for="sv">כמה כסף יש לך היום בחיסכון (₪)</label><input class="inp num" id="sv" name="sv" inputmode="decimal" value="${esc(s.savings != null ? s.savings : '')}" required></div>
+    <div class="grid2"><div class="field"><label for="ip">הכנסה חלקית בחודש</label><input class="inp num" id="ip" name="ip" inputmode="numeric" value="${esc(s.income.partial)}"></div><div class="field"><label for="it">הכנסת יעד בחודש</label><input class="inp num" id="it" name="it" inputmode="numeric" value="${esc(s.income.target)}"></div></div>
+    <div class="field"><label for="rl">הקו האדום: כמה חודשים של ביטחון</label><input class="inp num" id="rl" name="rl" inputmode="numeric" value="${esc(s.redLine)}"></div>
     <button class="btn pri full" type="submit">שמירה</button></form>`);
-  if (sh.type === 'mode') return sheet('מצב חיים', `<p class="hint">המצב משנה את הדגשים של היועץ ואת המשקלות של הציון.</p><div class="list">${M.MODES.map(m => `<button class="li" data-a="setMode" data-k="${m.k}"><span class="tl ${s.mode === m.k ? '' : ''}">${s.mode === m.k ? '✓' : ''}</span><span class="grow"><span class="t"><span>${esc(m.name)}</span></span><p class="m" style="white-space:normal">${esc(m.desc)}</p></span></button>`).join('')}</div>`);
+  if (sh.type === 'mode') return sheet('מצב חיים', `<p class="hint">המצב משנה את הדגשים של היועץ ואת המשקלות של הציון.</p><div class="list">${M.MODES.map(m => `<button class="li" data-a="setMode" data-k="${esc(m.k)}"><span class="tl ${s.mode === m.k ? '' : ''}">${s.mode === m.k ? '✓' : ''}</span><span class="grow"><span class="t"><span>${esc(m.name)}</span></span><p class="m" style="white-space:normal">${esc(m.desc)}</p></span></button>`).join('')}</div>`);
   if (sh.type === 'budget') return sheet('תקציב חודשי', `<form data-form="budget" style="display:flex;flex-direction:column;gap:8px">
     <p class="hint">תקרה לכל תחום. אפשר לשנות שם, והשינוי שומר את כל ההיסטוריה.</p>
     <button class="btn full" type="button" data-a="suggest">${DROP(12, 16)} הצעת חלוקה מהיועץ</button>
     ${ui.sheet.sug ? `<div class="card" style="display:flex;flex-direction:column;gap:6px"><p class="h3">ההצעה, לפי ההוצאות בפועל ומצב החיים</p>${ui.sheet.sug.filter(x => x.sug !== x.cur).map(x => `<div class="score-part" style="align-items:flex-start"><span>${esc(x.name)}<br><span class="sub">${esc(x.why)}</span></span><span class="num" style="white-space:nowrap">${fmt(x.cur)} ← ${fmt(x.sug)}</span></div>`).join('') || '<p class="hint">התקציב הנוכחי כבר תואם להוצאות.</p>'}<p class="sub">סה״כ אחרי ההצעה: ${fmt(ui.sheet.sug.reduce((a, x) => a + x.sug, 0))} ₪ (היום ${fmt(M.totalBudget(s))} ₪)</p>${ui.sheet.sug.some(x => x.sug !== x.cur) ? '<button class="btn pri full" type="button" data-a="suggestApply">להכניס את ההצעה לטופס</button><p class="sub">שום דבר לא נשמר עד שלוחצים על שמירה למטה.</p>' : ''}</div>` : ''}
-    ${s.cats.map((c, i) => `<div class="card" style="display:flex;gap:10px;align-items:center;padding:8px 10px"><span class="tl sm">${ic(c.icon, 16)}</span><input class="inp" style="height:40px;flex:1" name="n${i}" value="${esc(c.name)}" aria-label="שם התחום"><input class="inp num" style="height:40px;width:96px" name="c${i}" inputmode="numeric" value="${c.cap || 0}" aria-label="תקרה"></div>`).join('')}
+    ${s.cats.map((c, i) => `<div class="card" style="display:flex;gap:10px;align-items:center;padding:8px 10px"><span class="tl sm">${ic(c.icon, 16)}</span><input class="inp" style="height:40px;flex:1" name="n${i}" value="${esc(c.name)}" aria-label="שם התחום"><input class="inp num" style="height:40px;width:96px" name="c${i}" inputmode="numeric" value="${esc(c.cap || 0)}" aria-label="תקרה"></div>`).join('')}
     <p class="sub">סה״כ נוכחי: ${fmt(M.totalBudget(s))} ₪</p>
     <button class="btn pri full" type="submit">שמירה</button></form>`);
   if (sh.type === 'fund') {
     const f = sh.id ? (s.funds || []).find(x => x.id === sh.id) || {} : {};
     return sheet(sh.id ? 'קופה' : 'קופה חדשה', `<form data-form="fund" style="display:flex;flex-direction:column;gap:12px">
       <div class="field"><label for="fn">שם</label><input class="inp" id="fn" name="name" value="${esc(f.name || '')}" required></div>
-      <div class="grid2"><div class="field"><label for="ft">יעד (₪)</label><input class="inp num" id="ft" name="target" inputmode="numeric" value="${f.target || ''}"></div><div class="field"><label for="fs">כבר בצד (₪)</label><input class="inp num" id="fs" name="saved" inputmode="numeric" value="${f.saved || ''}"></div></div>
+      <div class="grid2"><div class="field"><label for="ft">יעד (₪)</label><input class="inp num" id="ft" name="target" inputmode="numeric" value="${esc(f.target || '')}"></div><div class="field"><label for="fs">כבר בצד (₪)</label><input class="inp num" id="fs" name="saved" inputmode="numeric" value="${esc(f.saved || '')}"></div></div>
       ${f.icon === 'plane' ? '<p class="hint">בחו״ל: בכרטיס בהצדעה עמלת המט״ח היא 3%, כלומר 30 ₪ על כל 1,000 ₪. כדאי לבדוק לפני הנסיעה מה העמלה בישראכרט, ולשלם בכרטיס הזול יותר. בבהצדעה יש גם 5 ימי ביטוח נסיעות בלי תשלום, שכדאי לבדוק מול הביטוח שתקנה.</p>' : ''}
       <div class="field"><label for="fd">מתי צריך את הכסף</label><input class="inp" id="fd" name="due" type="month" value="${esc(f.due || '')}"></div>
       <button class="btn pri full" type="submit">שמירה</button>
@@ -372,10 +374,10 @@ function vSheet() {
   }
   if (sh.type === 'commit') {
     const c = sh.id ? (s.commitments || []).find(x => x.id === sh.id) || {} : (sh.pre || {});
-    const opt = (n, v, cur) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${n}</option>`;
+    const opt = (n, v, cur) => `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${n}</option>`;
     return sheet(sh.id ? 'התחייבות' : 'התחייבות חדשה', `<form data-form="commit" style="display:flex;flex-direction:column;gap:12px">
       <div class="field"><label for="cn">שם</label><input class="inp" id="cn" name="name" value="${esc(c.name || '')}" required></div>
-      <div class="grid2"><div class="field"><label for="cm">בחודש (₪)</label><input class="inp num" id="cm" name="monthly" inputmode="decimal" value="${c.monthly || ''}"></div>
+      <div class="grid2"><div class="field"><label for="cm">בחודש (₪)</label><input class="inp num" id="cm" name="monthly" inputmode="decimal" value="${esc(c.monthly || '')}"></div>
       <div class="field"><label for="cc">תחום</label><select class="inp" id="cc" name="cat">${s.cats.map(x => opt(esc(x.name), x.k, c.cat)).join('')}</select></div></div>
       <div class="grid2"><div class="field"><label for="cp">מי משלם</label><select class="inp" id="cp" name="payer">${opt('אני', 'me', c.payer || 'me')}${opt('בן משפחה', 'family', c.payer)}${opt('לא ידוע', 'unknown', c.payer)}</select></div>
       <div class="field"><label for="cs">מצב</label><select class="inp" id="cs" name="status">${opt('פעיל', 'active', c.status || 'active')}${opt('בוטל', 'cancelled', c.status)}</select></div></div>
@@ -387,7 +389,7 @@ function vSheet() {
     const r = sh.result;
     return sheet('לפני שקונים', `<form data-form="before" style="display:flex;flex-direction:column;gap:12px">
       <div class="field"><label for="bn">מה רוצים לקנות</label><input class="inp" id="bn" name="name" value="${esc(sh.name || '')}" required></div>
-      <div class="grid2"><div class="field"><label for="bp">מחיר (₪)</label><input class="inp num" id="bp" name="price" inputmode="numeric" value="${sh.price || ''}" required></div><div class="field"><label for="bm">מתי</label><input class="inp" id="bm" name="m" type="month" value="${esc(sh.m || M.ym(M.today()))}"></div></div>
+      <div class="grid2"><div class="field"><label for="bp">מחיר (₪)</label><input class="inp num" id="bp" name="price" inputmode="numeric" value="${esc(sh.price || '')}" required></div><div class="field"><label for="bm">מתי</label><input class="inp" id="bm" name="m" type="month" value="${esc(sh.m || M.ym(M.today()))}"></div></div>
       <button class="btn pri full" type="submit">מה זה עושה למפלס?</button></form>
       ${r ? `<div class="card" style="background:var(--deep);color:#EEF3F2;border:0;line-height:1.6">${r.map(t => `<p style="margin:4px 0">${esc(t)}</p>`).join('')}</div><button class="btn full" data-a="beforeToFund">לשמור כקופה</button>` : ''}`);
   }
@@ -402,7 +404,7 @@ function vSheet() {
     if (!t) return '';
     const left = M.inMonth(store.txs(), ui.txMonth).filter(x => !x.cat).length;
     return sheet('לסיווג · ' + left, `<div class="card"><p class="h3">${esc(t.merchant)}</p><p class="sub">${esc(dayLabel(t.date))} · ${fmt(t.amount, 2)} ₪</p></div>
-      <div class="chips">${s.cats.map(c => `<button class="chip" data-a="reviewPick" data-k="${c.k}">${ic(c.icon, 14)} ${esc(c.name)}</button>`).join('')}</div>
+      <div class="chips">${s.cats.map(c => `<button class="chip" data-a="reviewPick" data-k="${esc(c.k)}">${ic(c.icon, 14)} ${esc(c.name)}</button>`).join('')}</div>
       <div class="grid2"><button class="btn" data-a="reviewOnce">חד־פעמי</button><button class="btn" data-a="reviewSkip">אחר כך</button></div>`);
   }
 
@@ -422,7 +424,7 @@ function vSheet() {
       ${step(2, c.uncat === 0, 'סיווג', c.uncat ? `<button class="btn full" data-a="closeReview">${c.uncat} תנועות מחכות לסיווג</button>` : '<p class="hint">הכל מסווג.</p>')}
       ${step(3, true, 'המספרים', `<div class="score-part"><span>שגרה</span><span class="num">${fmt(c.routine)} מתוך ${fmt(c.budget)} ₪</span></div>${c.once ? `<div class="score-part"><span>חד־פעמי</span><span class="num">${fmt(c.once)} ₪</span></div>` : ''}<div class="score-part"><span>הכנסות</span><span class="num">${fmt(c.inc)} ₪</span></div>${diffPrev != null ? `<p class="hint">השגרה ${diffPrev > 0 ? 'עלתה' : 'ירדה'} ב־${Math.abs(diffPrev)}% מ${esc(M.monthName(c.prev).split(' ')[0])}.</p>` : ''}${rows}${c.lotto ? `<p class="hint">לוטו: ${c.lotto} ${c.lotto > 1 ? 'טפסים. הכלל: טופס אחד בחודש.' : 'טופס, ' + fmt(c.lottoAmt) + ' ₪.'}</p>` : ''}`)}
       <form data-form="close" style="display:flex;flex-direction:column;gap:12px">
-      ${step(4, false, 'החיסכון היום', `<p class="hint">כמה יש עכשיו בחיסכון, לפי האפליקציה של הבנק. נשמר רק בכספת.</p><input class="inp num" name="sv" inputmode="decimal" value="${s.savings != null ? s.savings : ''}" aria-label="החיסכון היום">`)}
+      ${step(4, false, 'החיסכון היום', `<p class="hint">כמה יש עכשיו בחיסכון, לפי האפליקציה של הבנק. נשמר רק בכספת.</p><input class="inp num" name="sv" inputmode="decimal" value="${esc(s.savings != null ? s.savings : '')}" aria-label="החיסכון היום">`)}
       ${step(5, false, 'מטרה אחת לחודש הבא', `<p class="hint">משפט אחד שיופיע בראש המסך כל החודש. למשל: לא יותר משלושה ביקורים בחוץ בשבוע.</p><input class="inp" name="focus" maxlength="90" value="${esc(((s.closes || {})[sh.m] || {}).focus || '')}" aria-label="המטרה לחודש הבא">`)}
       <button class="btn pri full" type="submit">לסגור את ${esc(M.monthName(sh.m).split(' ')[0])}</button></form>`);
   }
@@ -432,7 +434,7 @@ function vSheet() {
       ${s.savings != null ? `<div class="card"><div class="score-part"><span>משכורות שהחיסכון מכסה</span><span class="num">${sp.left}</span></div><div class="score-part"><span>משכורות עד הקו האדום</span><span class="num">${sp.aboveRed}</span></div></div>` : ''}
       <form data-form="salary" style="display:flex;flex-direction:column;gap:12px">
       <label class="check"><input type="checkbox" name="on" ${on ? 'checked' : ''}> להפעיל תזכורת ביום המשכורת</label>
-      <div class="grid2"><div class="field"><label for="sa">סכום (₪)</label><input class="inp num" id="sa" name="amount" inputmode="numeric" value="${(s.salary || {}).amount || ''}" placeholder="${sp.auto}"></div><div class="field"><label for="sd">יום בחודש</label><input class="inp num" id="sd" name="day" inputmode="numeric" value="${sp.day}"></div></div>
+      <div class="grid2"><div class="field"><label for="sa">סכום (₪)</label><input class="inp num" id="sa" name="amount" inputmode="numeric" value="${esc((s.salary || {}).amount || '')}" placeholder="${esc(sp.auto)}"></div><div class="field"><label for="sd">יום בחודש</label><input class="inp num" id="sd" name="day" inputmode="numeric" value="${esc(sp.day)}"></div></div>
       <p class="sub">ריק = לפי התקציב: ${fmt(sp.auto)} ₪.</p>
       <button class="btn pri full" type="submit">שמירה</button></form>
       ${on ? `<button class="btn full" data-a="salaryPaid">${sp.paid ? 'לבטל את הסימון של ' + esc(M.monthName(sp.m).split(' ')[0]) : 'העברתי את המשכורת של ' + esc(M.monthName(sp.m).split(' ')[0])}</button>` : ''}`);
@@ -450,7 +452,7 @@ function vSheet() {
     const p = sh.id ? (s.plans || []).find(x => x.id === sh.id) || {} : { dir: 'in', sure: true };
     return sheet(sh.id ? 'אירוע' : 'אירוע חדש', `<form data-form="plan" style="display:flex;flex-direction:column;gap:12px">
       <div class="field"><label for="pn">מה</label><input class="inp" id="pn" name="name" value="${esc(p.name || '')}" placeholder="למשל: הופעה בחיפה" required></div>
-      <div class="grid2"><div class="field"><label for="pa">סכום (₪)</label><input class="inp num" id="pa" name="amount" inputmode="numeric" value="${p.amount || ''}" required></div><div class="field"><label for="pd">תאריך</label><input class="inp" id="pd" name="date" type="date" value="${esc(p.date || '')}" required></div></div>
+      <div class="grid2"><div class="field"><label for="pa">סכום (₪)</label><input class="inp num" id="pa" name="amount" inputmode="numeric" value="${esc(p.amount || '')}" required></div><div class="field"><label for="pd">תאריך</label><input class="inp" id="pd" name="date" type="date" value="${esc(p.date || '')}" required></div></div>
       <div class="field"><label for="pdir">כיוון</label><select class="inp" id="pdir" name="dir"><option value="in" ${p.dir === 'in' ? 'selected' : ''}>הכנסה</option><option value="out" ${p.dir === 'out' ? 'selected' : ''}>הוצאה</option></select></div>
       <label class="check"><input type="checkbox" name="sure" ${p.sure !== false ? 'checked' : ''}> סגור וסגור, לא רק אפשרות</label>
       <button class="btn pri full" type="submit">שמירה</button>
@@ -467,8 +469,8 @@ function vSheet() {
     const i = sh.id ? store.incs().find(x => x.id === sh.id) || {} : { kind: sh.kind || 'career', date: M.today() };
     return sheet(sh.id ? 'הכנסה' : 'הכנסה חדשה', `<form data-form="inc" style="display:flex;flex-direction:column;gap:12px">
       <div class="field"><label for="if">ממי או על מה</label><input class="inp" id="if" name="from" value="${esc(i.from || '')}" placeholder="למשל: הופעה בבר, משמרת" required></div>
-      <div class="grid2"><div class="field"><label for="ia">סכום נטו (₪)</label><input class="inp num" id="ia" name="amount" inputmode="decimal" value="${i.amount || ''}" required></div><div class="field"><label for="idt">תאריך</label><input class="inp" id="idt" name="date" type="date" value="${esc(i.date || M.today())}" required></div></div>
-      <div class="chips">${M.INC_KINDS.map(k => `<label class="chip"><input type="radio" name="kind" value="${k.k}" ${i.kind === k.k ? 'checked' : ''} style="accent-color:var(--water)"> ${esc(k.name)}</label>`).join('')}</div>
+      <div class="grid2"><div class="field"><label for="ia">סכום נטו (₪)</label><input class="inp num" id="ia" name="amount" inputmode="decimal" value="${esc(i.amount || '')}" required></div><div class="field"><label for="idt">תאריך</label><input class="inp" id="idt" name="date" type="date" value="${esc(i.date || M.today())}" required></div></div>
+      <div class="chips">${M.INC_KINDS.map(k => `<label class="chip"><input type="radio" name="kind" value="${esc(k.k)}" ${i.kind === k.k ? 'checked' : ''} style="accent-color:var(--water)"> ${esc(k.name)}</label>`).join('')}</div>
       ${sh.id ? '' : `<label class="check"><input type="checkbox" name="toSav" ${s.savings != null ? 'checked' : ''}> להוסיף לסכום החיסכון</label>`}
       <button class="btn pri full" type="submit">שמירה</button>
       ${sh.id ? '<button class="btn danger full" type="button" data-a="incDel">מחיקה</button>' : ''}</form>`);
@@ -488,32 +490,40 @@ function vSheet() {
   }
   if (sh.type === 'shortcuts') {
     const base = location.origin + location.pathname;
-    const ap = base + '#add?src=applepay&auto=1&a=';
     const bit = base + '#add?src=bit&w=bit';
     const line = t => `<code class="ltr" style="display:block;background:var(--bg);padding:6px 8px;border-radius:8px;font-size:12px;word-break:break-all">${esc(t)}</code>`;
-    return sheet('רישום אוטומטי מהאייפון', `<p class="hint">שני קיצורי דרך באפליקציית הקיצורים של האייפון. הסכום ושם בית העסק עוברים ישר מהטלפון למאגר, בלי שרת באמצע.</p>
-      <div class="alert">${ic('alert', 18)}<div><b>פעם אחת, לפני הכל</b>באייפון, קיצור דרך פותח קישור בספארי, ולא באפליקציה שעל מסך הבית. לכן נכנסים למאגר פעם אחת גם בספארי, עם אותו חשבון ואותה סיסמת כספת, ומפעילים שם זיהוי פנים. כל מה שנרשם בספארי מגיע לאפליקציה בסנכרון.</div></div>
-      <div class="card" style="display:flex;flex-direction:column;gap:8px"><b>1. כל תשלום באפל פיי נרשם לבד</b>
+    return sheet('רישום אוטומטי מהאייפון', `<p class="hint">שני קיצורי דרך באפליקציית הקיצורים של האייפון. אפל פיי נרשם לבד ברקע, דרך תיבה מוצפנת. ביט נפתח בלחיצה אחת.</p>
+      <div class="alert">${ic('alert', 18)}<div><b>לגבי הקיצור של ביט</b>באייפון, קיצור שפותח קישור פותח אותו בספארי, ולא באפליקציה שעל מסך הבית. לכן בשביל ביט נכנסים למאגר פעם אחת גם בספארי ומפעילים שם זיהוי פנים. לאפל פיי זה לא נדרש: הוא עובד ברקע.</div></div>
+      <div class="card" style="display:flex;flex-direction:column;gap:8px"><b>1. כל תשלום באפל פיי נרשם לבד, ברקע</b>
+      ${store.inboxOn() ? `<p class="hint">התיבה פעילה. כל תשלום שהקיצור שולח מוצפן מיד בשרת במפתח שרק הכספת שלך יכולה לפתוח, ונכנס לכאן בפתיחה הבאה.</p>` : `<p class="hint">הקיצור שולח ברקע סכום ושם בית עסק בלבד. הם מוצפנים מיד בשרת במפתח ציבורי, ונפתחים רק כאן, עם המפתח הפרטי שבכספת. מספר כרטיס לא קיים בקיצורי דרך בכלל.</p>`}
+      ${ui.inboxToken ? `<div class="alert">${ic('alert', 18)}<div><b>הקוד הסודי של הקיצור</b>הוא מוצג עכשיו פעם אחת. מעתיקים אותו לקיצור, ולא שומרים אותו בשום מקום אחר.</div></div>${line(ui.inboxToken)}<button class="btn pri full" data-a="copyLink" data-v="${esc(ui.inboxToken)}">${ic('link', 16)} העתקת הקוד</button>
       <p class="hint">באפליקציה
       ${line('Shortcuts')}
       נכנסים ללשונית
       ${line('Automation')}
       לוחצים על הפלוס, ובוחרים
       ${line('Transaction')}
-      בוחרים את הכרטיסים (ישראכרט, בהצדעה), מסמנים
+      בגרסאות חדשות של האייפון השם הוא
+      ${line('Wallet')}
+      בוחרים את הכרטיסים, מסמנים
       ${line('Run Immediately')}
+      ומכבים את
+      ${line('Notify When Run')}
       ואז
       ${line('New Blank Automation')}
       מוסיפים את הפעולה
-      ${line('URL Encode')}
-      על
-      ${line('Merchant')}
-      ואחריה את הפעולה
-      ${line('Open URLs')}
-      עם הכתובת הזו. במקומות שבסוגריים מכניסים את הסכום ואת התוצאה של הקידוד:</p>
-      ${line(ap + '[Amount]&m=[URL Encoded Text]')}
-      <button class="btn full" data-a="copyLink" data-v="${esc(ap)}">${ic('link', 16)} העתקת תחילת הכתובת</button>
-      <p class="hint">כשבית העסק מוכר, התנועה נשמרת לבד, ויש כמה שניות לבטל. כשהוא חדש, נפתח מסך טיפה חדשה מוכן, ונשאר רק לבחור תחום. המאגר צריך להיות פתוח, או להיפתח בזיהוי פנים.</p></div>
+      ${line('Get Contents of URL')}
+      עם הכתובת:</p>${line(api.inboxUrl())}<button class="btn full" data-a="copyLink" data-v="${esc(api.inboxUrl())}">${ic('link', 16)} העתקת הכתובת</button>
+      <p class="hint">בפעולה פותחים את האפשרויות ובוחרים:
+      ${line('Method: POST')}
+      ${line('Request Body: JSON')}
+      ומוסיפים שלושה שדות טקסט:
+      ${line('t = הקוד הסודי')}
+      ${line('a = Shortcut Input › Amount')}
+      ${line('m = Shortcut Input › Merchant')}</p>
+      <button class="btn full" data-a="inboxDone">סיימתי להגדיר</button>` : ''}
+      ${store.inboxOn() && !ui.inboxToken ? `<div class="grid2"><button class="btn" data-a="inboxOn">קוד חדש</button><button class="btn danger" data-a="inboxOff">כיבוי התיבה</button></div><p class="sub">קוד חדש מבטל את הקודם. צריך להדביק אותו בקיצור מחדש.</p>` : ''}
+      ${!store.inboxOn() && !ui.inboxToken ? `<button class="btn pri full" data-a="inboxOn" ${ui.busy ? 'disabled' : ''}>הפעלת התיבה</button>` : ''}</div>
       <div class="card" style="display:flex;flex-direction:column;gap:8px"><b>2. ביט בלחיצה אחת</b>
       <p class="hint">לביט אין טריגר באייפון, אז הדרך הכי קצרה היא קיצור על מסך הבית או בנגיעה כפולה בגב הטלפון. קיצור חדש עם הפעולה
       ${line('Open URLs')}
@@ -538,7 +548,7 @@ function vSettings(s) {
   return sheet('הגדרות', `<p class="day">כסף</p><div class="list">${row('savings', 'wave', 'חיסכון, הכנסות וקו אדום', s.savings != null ? fmt(s.savings) + ' ₪' : 'עוד לא הוזן')}${row('budgetSheet', 'list', 'תקציב ותחומים', fmt(M.totalBudget(s)) + ' ₪ בחודש')}${row('mode', 'trend', 'מצב חיים', esc((M.MODES.find(x => x.k === s.mode) || {}).name || ''))}</div>
   <p class="day">נתונים</p><div class="list"><label class="li" style="cursor:pointer"><span class="tl">${ic('upload')}</span><span class="grow"><span class="t"><span>ייבוא דוח או חבילת פתיחה</span></span><p class="m">קובץ אקסל של ישראכרט, קובץ טבלה מהסקיל, או חבילת הפתיחה</p></span><input type="file" id="importFile" accept=".xlsx,.csv,.json,.pdf" style="display:none"></label>${row('backup', 'box', 'גיבוי מוצפן', 'קובץ אחד שנפתח רק עם מפתח הכספת')}${row('shortcuts', 'link', 'רישום אוטומטי מהאייפון', 'אפל פיי וביט, בלי להקליד')}${row('closeMonthAny', 'check', 'סגירת חודש', 'הטקס של תחילת החודש, גם באמצע')}</div>
   <p class="day">אבטחה</p><div class="list">${ui.pkEnrolled ? row('pkOff', 'face', 'פתיחה בזיהוי פנים: פעילה', 'לחיצה לכיבוי') : row('pkSetup', 'face', 'פתיחה בזיהוי פנים', 'מומלץ: פותח מהר וננעל לבד')}
-  <div class="li" style="cursor:default"><span class="tl">${ic('lock')}</span><span class="grow"><span class="t"><span>נעילה אוטומטית</span></span><p class="m">אחרי כמה דקות ברקע (רק עם זיהוי פנים)</p></span><select class="inp" style="width:90px;height:40px" id="autolock">${[1, 5, 15, 60].map(v => `<option value="${v}" ${ui.autolock === v ? 'selected' : ''}>${v} דק׳</option>`).join('')}</select></div>
+  <div class="li" style="cursor:default"><span class="tl">${ic('lock')}</span><span class="grow"><span class="t"><span>נעילה אוטומטית</span></span><p class="m">אחרי כמה דקות ברקע (רק עם זיהוי פנים)</p></span><select class="inp" style="width:90px;height:40px" id="autolock">${[1, 5, 15, 60].map(v => `<option value="${esc(v)}" ${ui.autolock === v ? 'selected' : ''}>${v} דק׳</option>`).join('')}</select></div>
   ${row('passSheet', 'lock', 'החלפת סיסמת כספת', '')}</div>
   <div class="grid2"><button class="btn" data-a="lock">נעילה</button><button class="btn danger" data-a="signOut">התנתקות</button></div>
   <p class="sub" style="text-align:center">${store.S.pending ? store.S.pending + ' שינויים מחכים לחיבור' : store.S.lastSync ? 'מסונכרן' : ''}</p>`);
@@ -569,9 +579,9 @@ function vAdd(sh, s) {
     <div class="big"><p class="v num">${esc(amt)} ₪</p><p class="m">${esc(cat ? cat.name : 'בחר תחום')} · ${esc(dayLabel(d.date))}</p></div>
     <input class="mer" id="mer" placeholder="בית עסק" value="${esc(d.merchant)}" list="merList" autocomplete="off" aria-label="בית עסק">
     <datalist id="merList">${[...new Set(txs.map(t => t.merchant))].slice(0, 80).map(m => `<option value="${esc(m)}">`).join('')}</datalist>
-    <div class="chips" style="flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px">${s.cats.filter(c => c.k !== 'fund').map(c => `<button class="chip ${d.cat === c.k ? 'on' : ''}" data-a="dCat" data-k="${c.k}">${ic(c.icon, 14)} ${esc(c.name)}</button>`).join('')}</div>
-    <div class="chips">${M.WALLETS.map(w => `<button class="chip ${d.wallet === w.k ? 'on' : ''}" data-a="dWallet" data-k="${w.k}">${esc(w.name)}</button>`).join('')}<button class="chip ${d.kind === 'once' ? 'on' : ''}" data-a="dOnce">חד־פעמי</button></div>
-    <div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map(k => `<button class="key" data-a="key" data-k="${k}" ${k === '⌫' ? 'aria-label="מחיקה"' : ''}>${k}</button>`).join('')}</div>
+    <div class="chips" style="flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px">${s.cats.filter(c => c.k !== 'fund').map(c => `<button class="chip ${d.cat === c.k ? 'on' : ''}" data-a="dCat" data-k="${esc(c.k)}">${ic(c.icon, 14)} ${esc(c.name)}</button>`).join('')}</div>
+    <div class="chips">${M.WALLETS.map(w => `<button class="chip ${d.wallet === w.k ? 'on' : ''}" data-a="dWallet" data-k="${esc(w.k)}">${esc(w.name)}</button>`).join('')}<button class="chip ${d.kind === 'once' ? 'on' : ''}" data-a="dOnce">חד־פעמי</button></div>
+    <div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map(k => `<button class="key" data-a="key" data-k="${esc(k)}" ${k === '⌫' ? 'aria-label="מחיקה"' : ''}>${k}</button>`).join('')}</div>
     <div class="grid2"><input class="inp" type="date" id="dDate" value="${esc(d.date)}" aria-label="תאריך"><input class="inp" id="dNote" placeholder="הערה" value="${esc(d.note || '')}" aria-label="הערה"></div>
     <button class="btn pri full" data-a="saveTx" style="min-height:54px;font-size:17px">${DROP(14, 18)} ${sh.id ? 'שמירה' : 'הוספה'}</button>
     ${after != null ? `<p class="sub" style="text-align:center">אחרי ההוספה: ${after === 0 ? 'אין עוד ביקורים בתקרה של השבוע' : 'נשארים ' + after + ' ביקורים בחוץ השבוע'}</p>` : ''}
@@ -595,7 +605,7 @@ const A = {
   tab(el) { ui.tab = el.dataset.k; ui.catFilter = null; render(); $('.main').scrollTop = 0; },
   txView(el) { ui.txView = el.dataset.k; render(); },
   add() { openAdd(null); },
-  closeSheet() { ui.sheet = null; render(); },
+  closeSheet() { ui.sheet = null; ui.inboxToken = null; render(); },
   closeOv(el, ev) { if (ev.target === el) A.closeSheet(); },
   allCats() { ui.allCats = !ui.allCats; render(); },
   catTx(el) { ui.tab = 'tx'; ui.txView = 'list'; ui.txMonth = M.ym(M.today()); ui.catFilter = el.dataset.k; render(); },
@@ -691,6 +701,9 @@ const A = {
   suggest() { ui.sheet.sug = M.suggestBudget(S(), store.txs()); render(); },
   suggestApply() { const sug = ui.sheet.sug; S().cats.forEach((c, i) => { const x = sug.find(y => y.k === c.k); const el = root.querySelector(`[name="c${i}"]`); if (x && el) el.value = x.sug; }); toast('ההצעה בטופס. בדוק ולחץ שמירה'); },
   shortcuts() { ui.sheet = { type: 'shortcuts' }; render(); },
+  async inboxOn() { ui.busy = true; render(); try { ui.inboxToken = await store.inboxEnable(); ui.inboxWarn = null; ui.busy = false; render(); } catch (e) { fail(e); } },
+  inboxDone() { ui.inboxToken = null; render(); toast('מעכשיו תשלומים באפל פיי ייכנסו לבד'); },
+  inboxOff() { confirm('לכבות את תיבת אפל פיי?', 'הקוד בקיצור יפסיק לעבוד מיד, והמפתח הפרטי יימחק מהכספת.', 'כיבוי', async () => { await store.inboxDisable(); ui.inboxToken = null; }); },
   copyLink(el) { navigator.clipboard && navigator.clipboard.writeText(el.dataset.v).then(() => toast('הועתק')); },
   before() { ui.sheet = { type: 'before' }; render(); },
   async priceUpd(el) { const s = S(); await store.saveSettings({ commitments: s.commitments.map(c => c.id === el.dataset.id ? Object.assign({}, c, { monthly: Number(el.dataset.v) }) : c) }); render(); toast('המחיר עודכן'); },
@@ -732,7 +745,9 @@ async function onImport(file) {
     if (r.kind === 'starter') {
       const st = r.data;
       const have = new Set(txs.map(t => t.date + '|' + t.amount + '|' + M.ruleKey(t.merchant)));
-      const create = (st.tx || []).filter(t => !have.has(t.date + '|' + t.amount + '|' + M.ruleKey(t.merchant)));
+      if (!st || !st.settings || !Array.isArray(st.settings.cats)) throw new Error('חבילת הפתיחה פגומה');
+      const create = (st.tx || []).slice(0, 20000).map(M.cleanTx).filter(Boolean).filter(t => !have.has(t.date + '|' + t.amount + '|' + M.ruleKey(t.merchant)));
+      st.settings = M.cleanSettings(st.settings);
       const patch = Object.assign({}, st.settings, { savings: s.savings != null ? s.savings : st.settings.savings, savingsAt: s.savingsAt || st.settings.savingsAt });
       ui.sheet = { type: 'import', preview: { month: create.length ? M.ym(create.map(t => t.date).sort().pop()) : null, lines: ['<b>חבילת פתיחה</b>', create.length + ' תנועות היסטוריות' + (create.length < (st.tx || []).length ? ' (השאר כבר קיימות)' : ''), 'תקציב של ' + fmt(st.settings.cats.reduce((a, c) => a + (c.cap || 0), 0)) + ' ₪ ב־' + st.settings.cats.length + ' תחומים', (st.settings.rules || []).length + ' בתי עסק מוכרים', (st.settings.commitments || []).length + ' התחייבויות, ' + (st.settings.funds || []).length + ' קופות'], warn: 'ההגדרות מהחבילה יחליפו את ההגדרות הנוכחיות. סכום החיסכון, אם כבר הזנת, נשמר.', apply: { create, settingsPatch: patch } } };
       return render();
@@ -928,6 +943,15 @@ async function runQuick() {
 }
 window.addEventListener('hashchange', () => { readQuick(); if (ui.screen === 'main') runQuick(); });
 
+async function pullInbox() {
+  if (!store.inboxOn()) return;
+  try {
+    const r = await store.inboxPull();
+    if (r.warn) { ui.inboxWarn = r.warn; render(); }
+    else if (r.n) toast(r.n === 1 ? 'נכנס תשלום אחד מאפל פיי' : 'נכנסו ' + r.n + ' תשלומים מאפל פיי');
+  } catch (e) { console.warn('inbox', e && e.status); }
+}
+
 // ---------- זרימת פתיחה ----------
 async function afterLogin() {
   const factors = await api.verifiedFactors();
@@ -953,14 +977,14 @@ async function enterMain() {
   await store.loadLocal();
   render();
   await runQuick().catch(fail);
-  store.sync().then(render).catch(e => { if (e.status === 401) { ui.screen = 'auth'; render(); } });
+  store.sync().then(pullInbox).then(render).catch(e => { if (e.status === 401) { ui.screen = 'auth'; render(); } });
 }
 store.onChange(() => { if (ui.screen === 'main' && !ui.sheet && !['INPUT', 'TEXTAREA', 'SELECT'].includes((document.activeElement || {}).tagName)) render(); });
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'hidden') { ui.hiddenAt = Date.now(); return; }
   if (!store.isUnlocked()) return;
   if (ui.pkEnrolled && ui.hiddenAt && Date.now() - ui.hiddenAt >= ui.autolock * 60000) { ui.sheet = null; await store.lock(); ui.screen = 'unlock'; render(); return; }
-  store.sync().then(render).catch(() => {});
+  store.sync().then(pullInbox).then(render).catch(() => {});
 });
 window.addEventListener('online', () => { if (store.isUnlocked()) store.sync().then(render); });
 

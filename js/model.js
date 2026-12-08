@@ -451,3 +451,52 @@ export function suggestBudget(settings, txs, now = today()) {
     return { k: c.k, name: c.name, icon: c.icon, cur, sug, why };
   });
 }
+
+// ---------- ניקוי נתונים ----------
+// כל מה שנקרא מהכספת או מקובץ מיובא עובר כאן, כדי שערך משובש או זדוני לא יגיע למסך או לחישוב.
+const ICONS = new Set(['coffee', 'shield', 'dumbbell', 'scissors', 'fuel', 'ticket', 'star', 'coins', 'bag', 'cart', 'clover', 'play', 'box', 'laptop', 'plane', 'dot']);
+const num = (v, d = 0, lo = -1e7, hi = 1e7) => { const x = Number(v); return isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
+const str = (v, max = 120) => String(v == null ? '' : v).slice(0, max);
+const idOk = v => /^[\w-]{1,64}$/.test(String(v || ''));
+const dateOk = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+const ymOk = v => /^\d{4}-\d{2}$/.test(String(v || ''));
+const kOk = v => /^[a-z][a-z0-9_]{0,23}$/.test(String(v || ''));
+export function cleanSettings(raw) {
+  const d = defaultSettings(), s = Object.assign({}, d, raw || {});
+  s.mode = MODES.some(m => m.k === s.mode) ? s.mode : 'bridge';
+  s.cats = (Array.isArray(s.cats) ? s.cats : d.cats).filter(c => c && kOk(c.k)).slice(0, 40).map(c => ({ k: c.k, name: str(c.name, 40) || c.k, icon: ICONS.has(c.icon) ? c.icon : 'dot', cap: num(c.cap, 0, 0, 1e6), period: c.period === 'week' ? 'week' : undefined, hidden: !!c.hidden }));
+  if (!s.cats.length) s.cats = d.cats;
+  const catK = new Set(s.cats.map(c => c.k));
+  s.rules = (Array.isArray(s.rules) ? s.rules : []).filter(r => r && r.match && catK.has(r.cat)).slice(0, 2000).map(r => ({ match: str(normMerchant(r.match), 60), cat: r.cat, kind: KINDS[r.kind] ? r.kind : 'var' }));
+  s.commitments = (Array.isArray(s.commitments) ? s.commitments : []).filter(c => c && idOk(c.id)).slice(0, 200).map(c => ({ id: c.id, name: str(c.name, 60), cat: catK.has(c.cat) ? c.cat : 'subs', monthly: num(c.monthly, 0, 0, 1e5), payer: ['me', 'family', 'unknown'].includes(c.payer) ? c.payer : 'unknown', status: c.status === 'cancelled' ? 'cancelled' : 'active', match: str(normMerchant(c.match), 60), note: str(c.note, 120), method: str(c.method, 40) }));
+  s.funds = (Array.isArray(s.funds) ? s.funds : []).filter(f => f && idOk(f.id)).slice(0, 50).map(f => ({ id: f.id, name: str(f.name, 40), icon: ICONS.has(f.icon) ? f.icon : 'box', target: num(f.target, 0, 0, 1e7), saved: num(f.saved, 0, 0, 1e7), due: ymOk(f.due) ? f.due : '', done: !!f.done }));
+  s.plans = (Array.isArray(s.plans) ? s.plans : []).filter(p => p && idOk(p.id) && dateOk(p.date)).slice(0, 200).map(p => ({ id: p.id, name: str(p.name, 60), date: p.date, amount: num(p.amount, 0, 0, 1e7), dir: p.dir === 'in' ? 'in' : 'out', sure: p.sure !== false, done: !!p.done }));
+  const closes = {};
+  for (const [k, v] of Object.entries(s.closes && typeof s.closes === 'object' ? s.closes : {})) if (ymOk(k) && v) closes[k] = { at: dateOk(v.at) ? v.at : '', focus: str(v.focus, 90) };
+  s.closes = closes;
+  const paid = {};
+  for (const [k, v] of Object.entries(s.salaryPaid && typeof s.salaryPaid === 'object' ? s.salaryPaid : {})) if (ymOk(k) && v) paid[k] = dateOk(v) ? v : true;
+  s.salaryPaid = paid;
+  const sal = s.salary && typeof s.salary === 'object' ? s.salary : {};
+  s.salary = { on: !!sal.on, amount: sal.amount ? num(sal.amount, 0, 0, 1e6) : null, day: num(sal.day, 1, 1, 28) };
+  s.savings = s.savings == null || s.savings === '' ? null : num(s.savings, null, 0, 1e9);
+  s.savingsAt = dateOk(s.savingsAt) ? s.savingsAt : null;
+  s.redLine = num(s.redLine, 3, 1, 24);
+  const inc = s.income && typeof s.income === 'object' ? s.income : {};
+  s.income = { partial: num(inc.partial, 1500, 0, 1e6), target: num(inc.target, 6000, 0, 1e6) };
+  s.lottoLast = s.lottoLast == null ? null : num(s.lottoLast, null, 0, 1e5);
+  s.nick = str(s.nick, 30);
+  return s;
+}
+export function cleanTx(t) {
+  if (!t || !dateOk(t.date)) return null;
+  const amount = num(t.amount, NaN, -1e6, 1e6);
+  if (!isFinite(amount)) return null;
+  return Object.assign({}, t, { date: t.date, amount: r2(amount), merchant: str(normMerchant(t.merchant), 80), note: str(t.note, 200), cat: t.cat && kOk(t.cat) ? t.cat : null, kind: KINDS[t.kind] ? t.kind : 'var', wallet: WALLETS.some(w => w.k === t.wallet) ? t.wallet : 'isracard', source: ['manual', 'applepay', 'bit', 'import', 'inbox'].includes(t.source) ? t.source : 'manual' });
+}
+export function cleanInc(i) {
+  if (!i || !dateOk(i.date)) return null;
+  const amount = num(i.amount, NaN, 0, 1e7);
+  if (!isFinite(amount) || amount <= 0) return null;
+  return Object.assign({}, i, { amount: r2(amount), from: str(normMerchant(i.from), 60), kind: INC_KINDS.some(k => k.k === i.kind) ? i.kind : 'other' });
+}
