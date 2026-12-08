@@ -64,19 +64,23 @@ export async function parseXLSX(buf) {
   const shared = [];
   if (ssText) {
     const d = dp.parseFromString(ssText, 'application/xml');
-    for (const si of d.getElementsByTagName('si')) shared.push([...si.getElementsByTagName('t')].map(t => t.textContent).join(''));
+    for (const si of d.getElementsByTagNameNS('*', 'si')) shared.push([...si.getElementsByTagNameNS('*', 't')].map(t => t.textContent).join(''));
   }
   const sheets = z.names.filter(n => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort();
   const all = [];
   for (const sn of sheets) {
     const d = dp.parseFromString(await z.text(sn), 'application/xml');
-    for (const r of d.getElementsByTagName('row')) {
+    // יש קבצים (כמו של ישראכרט) שכותבים את התגיות עם קידומת, למשל x:row, ולכן מחפשים לפי השם בלי קידומת
+    for (const r of d.getElementsByTagNameNS('*', 'row')) {
       const row = [];
-      for (const c of r.getElementsByTagName('c')) {
-        const t = c.getAttribute('t'), v = c.getElementsByTagName('v')[0], is = c.getElementsByTagName('is')[0];
+      let k = 0;
+      for (const c of r.getElementsByTagNameNS('*', 'c')) {
+        const t = c.getAttribute('t'), v = c.getElementsByTagNameNS('*', 'v')[0], is = c.getElementsByTagNameNS('*', 'is')[0];
         let val = v ? v.textContent : (is ? is.textContent : '');
         if (t === 's') val = shared[Number(val)] || '';
-        row[colIdx(c.getAttribute('r'))] = val;
+        const ref = c.getAttribute('r');
+        k = ref ? colIdx(ref) : k;
+        row[k++] = val;
       }
       all.push(row.map(x => x == null ? '' : String(x)));
     }
@@ -102,33 +106,98 @@ function toDate(v) {
 }
 
 // מוצא בכל קטע של הדוח את שורת הכותרות, ומשם קורא תאריך, בית עסק וסכום חיוב בשקלים.
+// דוח ישראכרט (אקסל או פי די אף). יש בו שני חלקים:
+// "עסקאות למועד חיוב" (סופיות) ו"עסקאות שטרם נקלטו" (בהמתנה, לפעמים במטבע זר).
+// לכל חלק שורת סה"כ, ואליה משווים. מספר כרטיס, מספר שובר ופרטי מסגרת לא נקראים בכלל.
+const FX = /[$€£]|USD|EUR|GBP|דולר|יורו/;
 export function readStatement(rows) {
   const out = [], totals = [];
-  let cols = null;
+  let cols = null, section = 'charged', charge = null;
+  let pend = [];
+  const closePending = total => {
+    // שורות במטבע זר בהמתנה: הסכום בשקלים נגזר משורת הסה"כ של החלק, באופן יחסי
+    const fx = pend.filter(x => x.fx);
+    if (fx.length && isFinite(total)) {
+      const ils = pend.filter(x => !x.fx).reduce((a, x) => a + x.amount, 0);
+      const left = total - ils, base = fx.reduce((a, x) => a + x.orig, 0) || 1;
+      for (const x of fx) { x.amount = r2(left * x.orig / base); x.note = 'בהמתנה · ' + x.cur + x.orig + ', הסכום הסופי יופיע בחיוב'; }
+    }
+    pend = [];
+  };
   for (const r of rows) {
-    const cells = r.map(c => String(c || '').trim());
+    const cells = r.map(c => String(c == null ? '' : c).replace(/[‎‏‪-‮]/g, '').trim());
     const joined = cells.join(' ');
-    const hDate = cells.findIndex(c => /תאריך/.test(c));
+    if (/שטרם נקלטו/.test(joined) && !/סה"?כ|סה״כ/.test(joined) && cells.filter(Boolean).length <= 2) { section = 'pending'; cols = null; continue; }
+    if (/למועד חיוב/.test(joined) && cells.filter(Boolean).length <= 2) { section = 'charged'; cols = null; continue; }
+    const hDate = cells.findIndex(c => /^תאריך/.test(c));
     const hMer = cells.findIndex(c => /בית\s*(ה)?עסק|שם בית/.test(c));
     if (hDate >= 0 && hMer >= 0) {
       let hAmt = cells.findIndex(c => /סכום\s*חיוב/.test(c));
       if (hAmt < 0) hAmt = cells.findIndex(c => /סכום/.test(c));
-      cols = { d: hDate, m: hMer, a: hAmt };
+      const hCur = cells.findIndex((c, i) => /מטבע/.test(c) && i > hAmt);
+      cols = { d: hDate, m: hMer, a: hAmt, c: hCur };
       continue;
     }
     if (/סה"?כ|סה״כ|סך הכל/.test(joined)) {
       const nums = cells.map(num).filter(n => isFinite(n) && n !== 0);
-      if (nums.length) totals.push(nums[nums.length - 1]);
+      if (nums.length) {
+        const t = nums[nums.length - 1];
+        totals.push(t);
+        if (section === 'pending') closePending(t); else if (/לחיוב/.test(joined)) charge = t;
+      }
       continue;
     }
     if (!cols) continue;
     const date = toDate(cells[cols.d]);
-    const amount = num(cells[cols.a]);
+    const rawAmt = cells[cols.a] || '';
+    const amount = num(rawAmt);
     const merchant = normMerchant(cells[cols.m]);
     if (!date || !merchant || !isFinite(amount)) continue;
-    out.push({ date, merchant, amount: r2(amount), recurring: /ה\.?\s?קבע|הוראת קבע/.test(joined) });
+    const curCell = cols.c >= 0 ? cells[cols.c] : '';
+    const fx = section === 'pending' && (FX.test(rawAmt) || (curCell && !/₪|ש"?ח|ILS/.test(curCell)));
+    const row = { date, merchant, amount: r2(amount), recurring: /ה\.?\s?קבע|הוראת קבע/.test(joined), pending: section === 'pending' };
+    if (row.pending) row.note = 'בהמתנה, עוד לא סופי';
+    if (fx) Object.assign(row, { fx: true, orig: r2(amount), cur: (rawAmt.match(/[$€£]/) || [curCell || '$'])[0] });
+    out.push(row);
+    if (row.pending) pend.push(row);
   }
-  return { rows: out, totals, sum: r2(out.reduce((s, x) => s + x.amount, 0)) };
+  closePending(NaN);
+  for (const x of out) { if (x.fx) x.fxEst = true; delete x.fx; delete x.orig; delete x.cur; }
+  return { rows: out, totals, charge, sum: r2(out.reduce((s, x) => s + x.amount, 0)) };
+}
+
+// ---------- פי די אף ----------
+// הקורא של מוזילה, שמור בתוך האפליקציה עצמה. נטען רק כשבוחרים קובץ פי די אף.
+async function pdfRows(buf) {
+  const pdfjs = await import('../vendor/pdfjs/pdf.min.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf), isEvalSupported: false, disableFontFace: true, useSystemFonts: false }).promise;
+  const rows = [];
+  for (let p = 1; p <= Math.min(doc.numPages, 20); p++) {
+    const page = await doc.getPage(p);
+    const tc = await page.getTextContent();
+    const items = tc.items.filter(it => it.str && it.str.trim()).map(it => ({ s: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0 }));
+    // שורות לפי גובה, ובתוך שורה מימין לשמאל, ותאים לפי רווח בין הקטעים
+    const lines = [];
+    for (const it of items.sort((a, b) => b.y - a.y)) {
+      const l = lines.find(l => Math.abs(l.y - it.y) < 3);
+      if (l) l.items.push(it); else lines.push({ y: it.y, items: [it] });
+    }
+    for (const l of lines) {
+      const its = l.items.sort((a, b) => (b.x + b.w) - (a.x + a.w));
+      const cells = [];
+      let cur = null;
+      for (const it of its) {
+        if (cur && cur.left - (it.x + it.w) < 6) { const sp = cur.left - (it.x + it.w) > 1 ? ' ' : ''; cur.s = /[\u0590-\u05FF]/.test(it.s + cur.s) ? cur.s + sp + it.s : it.s + sp + cur.s; cur.left = it.x; }
+        else { cur = { s: it.s, left: it.x }; cells.push(cur); }
+      }
+      // בפי די אף מימין לשמאל, נקודה בסוף שם באנגלית קופצת להתחלה (".SUNO INC"), אז מחזירים אותה למקום
+      rows.push(cells.map(c => c.s.trim().replace(/^([.,;:!?]+)([^\u0590-\u05FF]*[A-Za-z][^\u0590-\u05FF]*)$/, '$2$1')));
+    }
+    page.cleanup();
+  }
+  try { await (doc.destroy ? doc.destroy() : doc.loadingTask && doc.loadingTask.destroy()); } catch (e) { /* לא קריטי */ }
+  return rows;
 }
 
 // ---------- קובץ הטבלה של הסקיל או של הלוח ----------
@@ -163,10 +232,12 @@ export async function readFile(file) {
   const name = (file.name || '').toLowerCase();
   const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
   const sig = String.fromCharCode(...head);
-  if (sig.startsWith('%PDF') || name.endsWith('.pdf')) throw new Error('קובץ פי די אף עוד לא נקרא באפליקציה. אני עובד על זה. בינתיים: באתר ישראכרט יש כפתור ייצוא לאקסל בפירוט העסקאות.');
   if (head[0] === 0xD0 && head[1] === 0xCF && head[2] === 0x11 && head[3] === 0xE0) throw new Error('זה קובץ אקסל בפורמט הישן, שהאפליקציה עוד לא קוראת. שלח אותו לקלוד בשיחה, ואתאים את הקריאה בדיוק לקובץ שלך.');
   let rows;
-  if (sig.startsWith('PK')) rows = await parseXLSX(await file.arrayBuffer());
+  if (sig.startsWith('%PDF')) {
+    try { rows = await pdfRows(await file.arrayBuffer()); }
+    catch (e) { console.warn('pdf', e); throw new Error('לא הצלחתי לקרוא את הפי די אף. נסה את קובץ האקסל של אותו דוח.'); }
+  } else if (sig.startsWith('PK')) rows = await parseXLSX(await file.arrayBuffer());
   else {
     const text = await file.text();
     const t = text.replace(/^\uFEFF/, '').trimStart();

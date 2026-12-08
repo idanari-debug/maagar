@@ -326,10 +326,16 @@ export function reconcile(txs, rows) {
   const used = new Set();
   const plan = [];
   for (const r of rows) {
+    const rk = ruleKey(r.merchant);
+    // 1. בדיוק אותה שורה כבר יובאה: מדלגים. אם היא הייתה "בהמתנה" והיום היא סופית, מעדכנים אותה.
+    const dupe = live(txs).find(t => !used.has(t.id) && t.source === 'import' && t.date === r.date && Math.abs(Number(t.amount) - r.amount) < 0.01 && ruleKey(t.merchant) === rk);
+    if (dupe) { used.add(dupe.id); plan.push(dupe.pending && !r.pending ? { row: r, action: 'match', tx: dupe } : { row: r, action: 'skip' }); continue; }
+    // 2. עסקה במטבע זר שהגיעה כ"בהמתנה" עם סכום משוער: מתחלפת בגרסה הסופית, גם אם הסכום השתנה
+    const pend = live(txs).find(t => !used.has(t.id) && t.pending && t.fxEst && ruleKey(t.merchant) === rk && Math.abs(dayNum(t.date) - dayNum(r.date)) <= 3);
+    if (pend) { used.add(pend.id); plan.push({ row: r, action: 'match', tx: pend }); continue; }
+    // 3. רישום ידני או מאפל פיי באותו סכום, עד 3 ימים הפרש
     const cand = live(txs).find(t => !used.has(t.id) && t.source !== 'import' && t.wallet === 'isracard'
       && Math.abs(Number(t.amount) - r.amount) < 0.51 && Math.abs(dayNum(t.date) - dayNum(r.date)) <= 3);
-    const dupe = live(txs).find(t => t.source === 'import' && t.date === r.date && Math.abs(Number(t.amount) - r.amount) < 0.01 && ruleKey(t.merchant) === ruleKey(r.merchant));
-    if (dupe) { plan.push({ row: r, action: 'skip' }); continue; }
     if (cand) { used.add(cand.id); plan.push({ row: r, action: 'match', tx: cand }); }
     else plan.push({ row: r, action: 'new' });
   }

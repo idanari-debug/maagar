@@ -784,13 +784,14 @@ async function onImport(file) {
     const plan = M.reconcile(txs, rows);
     const create = [], replace = [];
     for (const p of plan) {
-      const base = { date: p.row.date, merchant: p.row.merchant, amount: p.row.amount, wallet: 'isracard', source: 'import', note: p.row.note || '' };
+      const base = { date: p.row.date, merchant: p.row.merchant, amount: p.row.amount, wallet: 'isracard', source: 'import', note: p.row.note || '', pending: !!p.row.pending, fxEst: !!p.row.fxEst };
       if (p.action === 'new') create.push(Object.assign(base, { cat: p.row.cat, kind: p.row.kind || 'var' }));
-      else if (p.action === 'match') replace.push({ id: p.tx.id, t: Object.assign({}, p.tx, base, { cat: p.tx.cat || p.row.cat, kind: p.tx.kind || p.row.kind, note: p.tx.note || base.note, matched: true }) });
+      else if (p.action === 'match') replace.push({ id: p.tx.id, t: Object.assign({}, p.tx, base, { cat: p.tx.cat || p.row.cat, kind: p.tx.kind || p.row.kind, note: p.tx.pending ? base.note : (p.tx.note || base.note), matched: true }) });
     }
     const skip = plan.filter(p => p.action === 'skip').length;
     const unc = create.filter(t => !t.cat).length;
-    const lines = [`<b>${r.kind === 'statement' ? 'דוח ישראכרט' : 'קובץ טבלה'}</b>`, plan.length + ' שורות בקובץ', create.length + ' תנועות חדשות', replace.length + ' הותאמו לרישום שכבר הוספת', skip ? skip + ' כבר היו בכספת ודולגו' : '', unc ? unc + ' יחכו לסיווג' : 'כל התנועות סווגו לבד'].filter(Boolean);
+    const pendN = plan.filter(p => p.row.pending).length;
+    const lines = [`<b>${r.kind === 'statement' ? 'דוח ישראכרט' : 'קובץ טבלה'}</b>`, plan.length + ' שורות בקובץ', create.length + ' תנועות חדשות', replace.length ? replace.length + ' הותאמו לרישום שכבר הוספת' : '', skip ? skip + ' כבר היו בכספת ודולגו' : '', pendN ? pendN + ' בהמתנה, עוד לא סופיות. בייבוא הבא הן יתעדכנו לבד' : '', r.charge ? 'החיוב הבא לפי הדוח: ' + fmt(r.charge, 2) + ' ₪' : '', unc ? unc + ' יחכו לסיווג' : 'כל התנועות סווגו לבד'].filter(Boolean);
     let warn = '';
     if (r.kind === 'statement') {
       const tot = M.r2(r.totals.reduce((a, b) => a + b, 0));
