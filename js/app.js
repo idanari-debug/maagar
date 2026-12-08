@@ -50,7 +50,7 @@ const P = {
 };
 const ic = (k, s = 18, w = 1.8) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[k] || P.dot}</svg>`;
 const DROP = (w = 20, h = 26) => `<svg width="${w}" height="${h}" viewBox="0 0 22 28" aria-hidden="true"><path d="M11 2C11 2 2 13 2 18a9 9 0 0 0 18 0C20 13 11 2 11 2Z" fill="currentColor"/></svg>`;
-const LOGO = s => `<svg width="${s}" height="${s}" viewBox="0 0 120 120" role="img" aria-label="הלוגו של המאגר"><rect width="120" height="120" rx="28" fill="#1F5F66"/><path d="M0 62 C20 52 40 72 60 62 S100 52 120 62 V120 H0Z" fill="#3E8E95"/><path d="M0 74 C20 66 40 82 60 74 S100 66 120 74 V120 H0Z" fill="#0F2A2E" opacity=".55"/><path d="M60 22C60 22 44 42 44 52a16 16 0 0 0 32 0C76 42 60 22 60 22Z" fill="#EEF3F2"/></svg>`;
+const LOGO = s => `<img src="icons/icon-192.png" width="${s}" height="${s}" alt="הלוגו של המאגר" style="border-radius:${Math.round(s * 0.23)}px;display:block" draggable="false">`;
 
 // ---------- עזרים ----------
 const fmt = (n, d = 0) => M.ils(Number(n) || 0, d);
