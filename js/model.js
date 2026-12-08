@@ -78,13 +78,45 @@ export const normMerchant = s => String(s || '')
   .replace(/\d{4,}/g, ' ') // אף פעם לא שומרים רצף ספרות ארוך (מספרי כרטיס, חשבון, אסמכתא)
   .replace(/["'״׳]/g, '').replace(/\s+/g, ' ').trim();
 
-export function categorize(settings, merchant) {
+// מילון מובנה: מילות מפתח של בתי עסק ותחומים בישראל. עובד גם בלי חבילת פתיחה.
+// הכללים שלך (מה שסיווגת בעצמך) תמיד גוברים עליו.
+const BUILTIN = [
+  ['eat', 'var', 'קפה,cafe,coffee,קופי,מסעד,פיצה,pizza,בורגר,burger,המבורגר,שווארמ,פלאפל,סושי,sushi,מאפי,מאפה,bakery,גלידה,wolt,וולט,תן ביס,10bis,סיבוס,cibus,מקדונל,mcdonald,ארומה,aroma,קופיקס,cofix,לנדוור,רולדין,roladin,בוטקה,ביסטרו,bistro,בראסרי,טאבון,חומוס,שניצל,קונדיטור,פאב,pub,דומינו,domino,kfc,בורגראנץ,אגדיר,ג\'ירף,giraffe,נונו,גולדה,shake,שייק,מזנון,דיינר,diner'],
+  ['super', 'var', 'שופרסל,רמי לוי,ויקטורי,יוחננוף,טיב טעם,אושר עד,חצי חינם,am:pm,יינות ביתן,מגה,סופר,מכולת,כוורת,קרפור,carrefour,פרש מרקט,freshmarket,מינימרקט,שוק'],
+  ['fuel', 'var', 'סונול,sonol,דור אלון,דלק,delek,yellow,ילו,טן,ten ,סדש,פז,paz,חניון,parking,פנגו,pango,cellopark,סלופארק,כביש 6,derech,רב קו,ravkav,רכבת'],
+  ['ins', 'fixed', 'ביטוח,איילון,הראל,מגדל,הפניקס,כלל ביטוח,מנורה,ליברה,libra,מכבי,כללית,מאוחדת,לאומית,ביטוח לאומי'],
+  ['fit', 'fixed', 'פיטנס,fitness,הולמס,holmes,gym,ג\'ים,יוגה,yoga,פילאטיס,pilates,crossfit,קרוספיט,סטודיו כושר'],
+  ['groom', 'var', 'מספרה,barber,ברבר,ג\'וזפס,josef,טיפוח,סופר-פארם,סופר פארם,super-pharm,be ,קוסמטיק,cosmetic,ניו פארם,new pharm,בית מרקחת'],
+  ['fun', 'var', 'סינמה,cinema,יס פלאנט,yes planet,הוט סינמה,כרטיס,ticket,eventim,לאן,leaan,זאפה,zappa,בארבי,מוזיאון,באולינג,bowling,escape,אסקייפ,פארק,הופעה,קומדי'],
+  ['subs', 'fixed', 'נטפליקס,netflix,spotify,ספוטיפיי,apple.com,icloud,youtube,disney,chatgpt,openai,prime video,hbo,סלקום tv,yes,הוט,partner tv'],
+  ['career', 'var', 'suno,סונו,claude,anthropic,צילום,סטודיו,studio,bandlab,canva,adobe,capcut,magnific,freepik,elevenlabs,distrokid,דיסטרוקיד,אודישן,סוכנות,ליהוק,casting,גיטר,guitar,כלי נגינה,music,מוזיק'],
+  ['shop', 'var', 'aliexpress,עלי אקספרס,amazon,אמזון,shein,temu,ikea,איקאה,ace,אייס,מחסני חשמל,אלקטרה,ksp,באג,bug,איב,h&m,zara,castro,קסטרו,fox,פוקס,terminal x,טרמינל,next,נקסט,decathlon,דקטלון,max stock,מקס סטוק,הום סנטר,home center,ebay,etsy,apple store,istore,אייסטור'],
+  ['lotto', 'var', 'מפעל הפיס,לוטו,lotto,טוטו,toto,winner,ווינר'],
+  ['bit', 'var', 'ביט,bit,paybox,פייבוקס,pepper,פפר']
+].map(([cat, kind, list]) => ({ cat, kind, keys: list.split(',').map(k => k.toLowerCase()).filter(Boolean) }));
+
+export function categorize(settings, merchant, opts = {}) {
   const m = normMerchant(merchant);
   let best = null;
   for (const r of settings.rules || []) {
     if (r.match && m.includes(r.match) && (!best || r.match.length > best.match.length)) best = r;
   }
-  return best ? { cat: best.cat, kind: best.kind || 'var' } : null;
+  if (best) return { cat: best.cat, kind: best.kind || 'var', src: 'rule' };
+  // מילון: מחפשים את מילת המפתח הארוכה ביותר שמופיעה בשם
+  const low = ' ' + m.toLowerCase() + ' ';
+  const cats = new Set((settings.cats || []).filter(c => !c.hidden).map(c => c.k));
+  let hit = null;
+  for (const b of BUILTIN) {
+    if (!cats.has(b.cat)) continue;
+    for (const k of b.keys) {
+      const ok = k.length <= 3 ? low.includes(' ' + k.trim() + ' ') : low.includes(k);
+      if (ok && (!hit || k.length > hit.len)) hit = { cat: b.cat, kind: b.kind, len: k.length };
+    }
+  }
+  if (hit) return { cat: hit.cat, kind: hit.kind, src: 'dict' };
+  // ניחוש אחרון: קניות ומוצרים. מסומן כניחוש, ומופיע ברשימה לאישור
+  if (opts.guess !== false && cats.has('shop')) return { cat: 'shop', kind: 'var', src: 'guess' };
+  return null;
 }
 
 // כלל חדש נלמד מבית העסק, בלי מספרי סניפים
@@ -225,7 +257,7 @@ export function alerts(settings, txs, now = today()) {
   for (const t of [...cur].sort((a, b) => a.date.localeCompare(b.date))) {
     const key = ruleKey(t.merchant) + '|' + Number(t.amount).toFixed(2);
     const p = seen.get(key);
-    if (p && dayNum(t.date) - dayNum(p.date) <= 3 && (freq[ruleKey(t.merchant)] || 0) < 6 && !t.dupOk) out.push({ lvl: 'warn', k: 'dup:' + t.id, title: 'אולי חיוב כפול', text: t.merchant + ': ' + ils(t.amount, 2) + ' ₪ פעמיים תוך כמה ימים.', tx: t.id });
+    if (p && dayNum(t.date) - dayNum(p.date) <= 3 && (freq[ruleKey(t.merchant)] || 0) < 3 && Number(t.amount) >= 30 && !t.dupOk) out.push({ lvl: 'warn', k: 'dup:' + t.id, title: 'אולי חיוב כפול', text: t.merchant + ': ' + ils(t.amount, 2) + ' ₪ פעמיים תוך כמה ימים.', tx: t.id });
     seen.set(key, t);
   }
 
@@ -448,11 +480,12 @@ export function suggestBudget(settings, txs, now = today()) {
     else if (c.k === 'lotto') { sug = Number(settings.lottoLast) || cur; why = 'לפי כלל הלוטו: הטופס הקודם'; }
     else if (fixed > 0) { sug = Math.ceil(fixed / 10) * 10; why = 'סכום ההתחייבויות הפעילות: ' + ils(fixed, 2) + ' ₪'; }
     else {
-      const avg = has2 ? ((a[c.k] || 0) + (b[c.k] || 0)) / 2 : (a[c.k] || 0);
+      const has1 = inMonth(txs, m1).length > 0;
+      const avg = has2 ? ((a[c.k] || 0) + (b[c.k] || 0)) / 2 : has1 ? (a[c.k] || 0) : pace(settings, txs, c, now).projected;
       if (avg > 0 || cur > 0) {
         const f = trim[c.k] || 1;
         sug = Math.max(Math.ceil(avg * f / 10) * 10, cur ? Math.ceil(cur * 0.5 / 10) * 10 : 0);
-        why = 'ממוצע ' + (has2 ? 'חודשיים' : 'החודש שעבר') + ': ' + ils(avg) + ' ₪' + (f < 1 ? ', פחות ' + Math.round((1 - f) * 100) + '% במצב הנוכחי' : '') + (sug > Math.ceil(avg * f / 10) * 10 ? '. לא יורדים מתחת לחצי מהתקרה בבת אחת' : '');
+        why = (has2 ? 'ממוצע חודשיים' : inMonth(txs, m1).length ? 'החודש שעבר' : 'הקצב של החודש הזה') + ': ' + ils(avg) + ' ₪' + (f < 1 ? ', פחות ' + Math.round((1 - f) * 100) + '% במצב הנוכחי' : '') + (sug > Math.ceil(avg * f / 10) * 10 ? '. לא יורדים מתחת לחצי מהתקרה בבת אחת' : '');
       }
     }
     return { k: c.k, name: c.name, icon: c.icon, cur, sug, why };

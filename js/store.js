@@ -222,7 +222,7 @@ export async function inboxPull() {
       const p = await IB.open(d.data.priv, r.enc);
       const t = M.cleanTx({ date: String(p.at || r.created_at).slice(0, 10), amount: p.a, merchant: p.m || 'אפל פיי', wallet: 'isracard', source: 'applepay', kind: 'var', note: '' });
       if (!t || !(t.amount > 0)) { done.push(r.id); continue; }
-      const g = M.categorize(s, t.merchant); if (g) { t.cat = g.cat; t.kind = g.kind; }
+      const g = M.categorize(s, t.merchant); if (g) { t.cat = g.cat; t.kind = g.kind; t.guess = g.src === 'guess'; }
       // מזהה התנועה = מזהה הפריט בתיבה, כך שאיסוף כפול לא יוצר כפילות
       if (!S.docs.has(r.id)) add.push({ id: r.id, data: Object.assign({ type: 'tx' }, t) });
       done.push(r.id);
