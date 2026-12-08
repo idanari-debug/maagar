@@ -228,31 +228,38 @@ function htmlTableRows(text) {
   for (const tr of doc.querySelectorAll('tr')) rows.push([...tr.querySelectorAll('th,td')].map(td => td.textContent.replace(/\s+/g, ' ').trim()));
   return rows;
 }
+function importError(title, text) { const e = new Error(title); e.importTitle = title; e.importText = text; return e; }
 export async function readFile(file) {
   const name = (file.name || '').toLowerCase();
   const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
   const sig = String.fromCharCode(...head);
-  if (head[0] === 0xD0 && head[1] === 0xCF && head[2] === 0x11 && head[3] === 0xE0) throw new Error('זה קובץ אקסל בפורמט הישן, שהאפליקציה עוד לא קוראת. שלח אותו לקלוד בשיחה, ואתאים את הקריאה בדיוק לקובץ שלך.');
+  if (head[0] === 0xD0 && head[1] === 0xCF && head[2] === 0x11 && head[3] === 0xE0) throw importError('קובץ אקסל בפורמט הישן', 'האפליקציה קוראת אקסל מהסוג החדש. באתר של ישראכרט, הייצוא לאקסל יוצא בפורמט הנכון.');
   let rows;
   if (sig.startsWith('%PDF')) {
     try { rows = await pdfRows(await file.arrayBuffer()); }
-    catch (e) { console.warn('pdf', e); throw new Error('לא הצלחתי לקרוא את הפי די אף. נסה את קובץ האקסל של אותו דוח.'); }
+    catch (e) { console.warn('pdf', e); throw importError('לא הצלחתי לקרוא את הפי די אף', 'אפשר לנסות את קובץ האקסל של אותו דוח.'); }
   } else if (sig.startsWith('PK')) rows = await parseXLSX(await file.arrayBuffer());
   else {
-    const text = await file.text();
+    let text = await file.text();
+    // אם הקובץ נשמר כעמוד אינטרנט או כמסמך עם תגיות, מחלצים ממנו את הטקסט
+    if (/&quot;type&quot;\s*:\s*&quot;maagar-/.test(text)) text = new DOMParser().parseFromString(text, 'text/html').body.textContent || text;
     const t = text.replace(/^\uFEFF/, '').trimStart();
-    if (t.startsWith('{')) {
-      const j = JSON.parse(t);
+    // קובץ של המאגר מזוהה לפי התוכן, גם אם האייפון שינה לו סיומת או הוסיף משהו בהתחלה
+    const isOurs = /"type"\s*:\s*"maagar-(starter|plans)"/.test(text);
+    if (t.startsWith('{') || isOurs) {
+      let j = null;
+      try { j = JSON.parse(isOurs ? text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1) : t); }
+      catch (e) { throw importError('הקובץ של המאגר פגום או נחתך בדרך', 'כדאי להוריד אותו שוב מהשיחה ולנסות שוב.'); }
       if (j && j.type === 'maagar-plans') return { kind: 'plans', data: j };
-      if (!j || j.type !== 'maagar-starter') throw new Error('זו לא חבילת פתיחה של המאגר');
+      if (!j || j.type !== 'maagar-starter') throw importError('זה קובץ נתונים שהמאגר לא מכיר', 'אפשר לייבא דוח של ישראכרט, אקסל או פי די אף, או קובץ של המאגר.');
       return { kind: 'starter', data: j };
     }
     rows = t.startsWith('<') ? htmlTableRows(t) : parseCSV(t);
   }
-  if (!rows || !rows.length) throw new Error('הקובץ ריק, או בפורמט שהאפליקציה לא מכירה. שלח אותו לקלוד בשיחה.');
+  if (!rows || !rows.length) throw importError('לא זיהיתי את סוג הקובץ', 'אפשר לייבא דוח של ישראכרט, אקסל או פי די אף, או קובץ של המאגר.');
   const table = readTable(rows);
   if (table) return { kind: 'table', rows: table };
   const st = readStatement(rows);
-  if (!st.rows.length) throw new Error('הקובץ נפתח, אבל לא מצאתי בו עסקאות. שלח אותו לקלוד בשיחה, ואתאים את הקריאה למבנה שלו.');
+  if (!st.rows.length) throw importError('לא מצאתי בקובץ עסקאות', 'הקובץ נפתח, אבל אין בו טבלת עסקאות במבנה של ישראכרט. אם זה דוח של חברת אשראי אחרת, הוא עוד לא נתמך.');
   return { kind: 'statement', ...st };
 }

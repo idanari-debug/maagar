@@ -589,6 +589,9 @@ function vSheet() {
       <p class="hint">נפתח מסך הוצאה חדשה כשהארנק כבר על ביט. לנגיעה בגב: בהגדרות, נגישות, מגע, ואז
       ${line('Back Tap')}</p></div>`);
   }
+  if (sh.type === 'importErr') return sheet('הייבוא לא הצליח', `<div class="card" style="display:flex;flex-direction:column;gap:8px"><p class="h3" style="margin:0">${esc(sh.title)}</p><p class="hint" style="margin:0">${esc(sh.text)}</p><p class="sub ltr" style="margin:0;text-align:right">${esc(sh.file)}</p></div>
+    <p class="day">מה אפשר לייבא</p><div class="card" style="display:flex;flex-direction:column;gap:6px;line-height:1.6"><p style="margin:0"><b>דוח ישראכרט:</b> מתוך פירוט העסקאות באתר או באפליקציה של ישראכרט, אקסל או פי די אף.</p><p style="margin:0"><b>חבילת פתיחה:</b> הקובץ עם התקציב ובתי העסק שלך, מהשיחה עם קלוד.</p><p style="margin:0"><b>גיבוי או אירועים:</b> קבצים שהמאגר עצמו יצר.</p></div>
+    <label class="btn pri full">${ic('upload', 18)} לבחור קובץ אחר<input type="file" id="importFile" style="display:none"></label>`);
   if (sh.type === 'explain') return sheet('איך זה מחושב', `<div class="card" style="display:flex;flex-direction:column;gap:10px;line-height:1.6">
     <p style="margin:0"><b>התקציב</b> הוא סכום התקרות של כל 13 התחומים. משנים אותו בהגדרות, בתקציב ותחומים.</p>
     <p style="margin:0"><b>מה שהוצאת</b> הוא כל ההוצאות החודש: מהדוח, מאפל פיי, ממה שהוספת ידנית, וגם חד־פעמיות.</p>
@@ -859,7 +862,12 @@ async function onImport(file) {
     const months = rows.map(x => x.date).sort();
     ui.sheet = { type: 'import', preview: { month: months.length ? M.ym(months[months.length - 1]) : null, lines: lines.map(l => l.startsWith('<b>') ? l : esc(l)), warn, apply: { create, replace } } };
     render();
-  } catch (e) { fail(e); }
+  } catch (e) {
+    if (!e.importTitle) return fail(e);
+    const kb = Math.max(1, Math.round((file.size || 0) / 1024));
+    ui.sheet = { type: 'importErr', title: e.importTitle, text: e.importText, file: (file.name || 'קובץ') + ' · ' + kb + ' קילובייט' };
+    render();
+  }
 }
 
 // ---------- טפסים ----------
