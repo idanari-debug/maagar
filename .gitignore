@@ -1,0 +1,4 @@
+.DS_Store
+*.json.bak
+maagar-starter*.json
+maagar-backup*.json
