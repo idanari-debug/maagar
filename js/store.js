@@ -187,6 +187,14 @@ export async function saveTx(t) {
   await putDocs([{ id, data }]);
   return id;
 }
+// הכנסות: מסמך נפרד לכל הכנסה, מוצפן כמו כל השאר
+export const incs = () => [...S.docs.values()].filter(d => d.data.type === 'inc' && !d.deleted_at).map(d => Object.assign({ id: d.id }, d.data));
+export async function saveInc(i) {
+  const id = i.id || uid();
+  const data = Object.assign({}, i, { type: 'inc', amount: M.r2(Number(i.amount)), from: M.normMerchant(i.from) }); delete data.id;
+  await putDocs([{ id, data }]);
+  return id;
+}
 export async function deleteTx(id) {
   const d = S.docs.get(id); if (!d) return;
   await putDocs([{ id, data: d.data, deleted: true }]);

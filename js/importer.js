@@ -147,7 +147,7 @@ export function readTable(rows) {
   return rows.slice(1).map(r => {
     const cat = catKeyByName(r[ix('category')]);
     const kind = KIND_BY_NAME[String(r[ix('kind')] || '').trim()] || 'var';
-    return { date: String(r[ix('date')]).slice(0, 10), merchant: normMerchant(r[ix('merchant')]), amount: r2(num(r[ix('amount')])), cat: kind === 'once' && cat === 'fund' ? 'career' : cat, kind, note: ix('note') >= 0 ? String(r[ix('note')] || '') : '' };
+    return { date: String(r[ix('date')]).slice(0, 10), merchant: normMerchant(r[ix('merchant')]), amount: r2(num(r[ix('amount')])), cat, kind, note: ix('note') >= 0 ? String(r[ix('note')] || '') : '' };
   }).filter(x => x.date && x.merchant && isFinite(x.amount));
 }
 

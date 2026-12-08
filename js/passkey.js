@@ -6,6 +6,7 @@ import * as C from './crypto.js';
 import { kv } from './db.js';
 
 const te = new TextEncoder();
+const standalone = () => !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches) || !!navigator.standalone;
 export const supported = () => !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create);
 export const enrolled = async () => !!(await kv.get('pk'));
 export const remove = () => kv.del('pk');
@@ -32,7 +33,9 @@ export async function enroll(master, userId) {
   const salt = C.randomBytes(32);
   const cred = await navigator.credentials.create({ publicKey: {
     rp: { name: 'המאגר', id: location.hostname },
-    user: { id: te.encode('maagar:' + userId), name: 'המאגר', displayName: 'המאגר' },
+    // באייפון, האפליקציה ממסך הבית וספארי שומרות מידע בנפרד. מפתח גישה נפרד לכל אחת,
+    // כדי שהפעלה בספארי (בשביל הרישום המהיר) לא תדרוס את זו של האפליקציה.
+    user: { id: te.encode('maagar:' + userId + (standalone() ? '' : ':web')), name: standalone() ? 'המאגר' : 'המאגר בספארי', displayName: 'המאגר' },
     challenge: C.randomBytes(32),
     pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
     authenticatorSelection: { residentKey: 'required', userVerification: 'required' },

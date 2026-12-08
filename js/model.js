@@ -51,7 +51,9 @@ export function defaultSettings() {
     rules: [], commitments: [], funds: [],
     savings: null, savingsAt: null, redLine: 3,
     income: { partial: 1500, target: 6000 },
-    lottoLast: null
+    lottoLast: null,
+    salary: { amount: null, day: 1 }, salaryPaid: {},
+    plans: [], closes: {}
   };
 }
 
@@ -186,6 +188,7 @@ export function runway(settings, sc = 'none', extra = null, now = today()) {
     bal -= (burn - inc) * f;
     for (const fd of funds) if (fd.due === m) bal -= Math.max(0, (Number(fd.target) || 0) - (Number(fd.saved) || 0));
     if (extra && extra.m === m) bal -= extra.amount;
+    for (const p of plansIn(settings, m, now)) bal += p.dir === 'in' ? Number(p.amount) || 0 : -(Number(p.amount) || 0);
     if (redAt === null && bal < red) redAt = m;
     if (landing === null && bal < 0) {
       landing = m;
@@ -196,6 +199,11 @@ export function runway(settings, sc = 'none', extra = null, now = today()) {
     if (landing && i > 2 && bal < -red) break;
   }
   return { burn, inc, red, pts, landing, redAt, months: months == null ? (burn - inc > 0 ? null : Infinity) : Math.max(0, months), net: burn - inc };
+}
+
+// אירועים צפויים (הופעה, החזר, נסיעה) שעוד לא קרו, לפי החודש שלהם
+export function plansIn(settings, m, now = today()) {
+  return (settings.plans || []).filter(p => !p.done && p.date && ym(p.date) === m && p.date >= now);
 }
 
 export const runwayLabel = rw => !rw ? null : rw.months === Infinity ? 'יציב' : rw.months == null ? '60+' : rw.months.toFixed(1);
@@ -325,4 +333,121 @@ export function reconcile(txs, rows) {
     else plan.push({ row: r, action: 'new' });
   }
   return plan;
+}
+
+// ---------- הכנסות ----------
+export const INC_KINDS = [
+  { k: 'career', name: 'משחק ומוזיקה' },
+  { k: 'job', name: 'עבודה' },
+  { k: 'other', name: 'אחר' }
+];
+export const incName = k => (INC_KINDS.find(x => x.k === k) || INC_KINDS[2]).name;
+export const incIn = (incs, m) => incs.filter(i => ym(i.date) === m);
+export const incTotal = (incs, m) => r2(incIn(incs, m).reduce((s, i) => s + Number(i.amount), 0));
+
+// ---------- משכורת לעצמך ----------
+// סכום קבוע שעובר פעם בחודש מהחיסכון לחשבון השוטף. ברירת מחדל: התקציב, מעוגל למעלה ל־50.
+export function salaryPlan(settings, now = today()) {
+  const auto = Math.ceil(totalBudget(settings) / 50) * 50;
+  const amount = Number((settings.salary || {}).amount) || auto;
+  const day = Number((settings.salary || {}).day) || 1;
+  const m = ym(now);
+  const paid = !!(settings.salaryPaid || {})[m];
+  const due = !paid && Number(now.slice(8, 10)) >= day;
+  let left = null, aboveRed = null;
+  if (settings.savings != null && amount > 0) {
+    const red = (Number(settings.redLine) || 3) * totalBudget(settings);
+    left = Math.floor(Number(settings.savings) / amount);
+    aboveRed = Math.max(0, Math.floor((Number(settings.savings) - red) / amount));
+  }
+  return { amount, auto, day, paid, due, left, aboveRed, m };
+}
+
+// ---------- סיכום שבועי ----------
+const weekStart = d => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() - x.getDay()); return iso(x); };
+export const weekKey = (now = today()) => weekStart(now);
+export function weekReview(settings, txs, incs, now = today()) {
+  const thisStart = weekStart(now);
+  const s0 = iso(new Date(Date.parse(thisStart + 'T12:00:00') - 7 * 864e5));
+  const e0 = iso(new Date(Date.parse(thisStart + 'T12:00:00') - 864e5));
+  const wk = live(txs).filter(t => t.date >= s0 && t.date <= e0 && Number(t.amount) > 0);
+  const routine = wk.filter(t => t.kind === 'var');
+  const varCats = activeCats(settings).filter(c => c.k !== 'fund' && !(settings.commitments || []).some(x => x.cat === c.k && x.payer === 'me' && x.status === 'active'));
+  const wcap = r2(varCats.reduce((s, c) => s + (Number(c.cap) || 0), 0) * 7 / 30.4);
+  const spent = r2(routine.reduce((s, t) => s + Number(t.amount), 0));
+  const eat = routine.filter(t => t.cat === 'eat');
+  const by = {};
+  for (const t of routine) by[t.cat] = (by[t.cat] || 0) + Number(t.amount);
+  const top = Object.entries(by).sort((a, b) => b[1] - a[1])[0];
+  const big = [...wk].sort((a, b) => b.amount - a.amount)[0];
+  const inc = r2(incs.filter(i => i.date >= s0 && i.date <= e0).reduce((s, i) => s + Number(i.amount), 0));
+  const lines = [];
+  if (!wk.length) lines.push('בשבוע שעבר לא נרשמה אף תנועה. אם היו הוצאות, כדאי להוסיף אותן, או לחכות לדוח.');
+  else {
+    lines.push('בשבוע שעבר יצאו ' + ils(spent) + ' ₪ על השגרה המשתנה, מול ' + ils(wcap) + ' ₪ שמתאימים לתקציב השבועי. ' + (spent <= wcap ? 'שבוע בתוך המסגרת.' : 'חריגה של ' + ils(spent - wcap) + ' ₪.'));
+    if (eat.length) lines.push('אוכל בחוץ: ' + eat.length + ' ביקורים, ' + ils(eat.reduce((s, t) => s + Number(t.amount), 0)) + ' ₪.');
+    if (top && top[0] !== 'eat') lines.push('הכי הרבה הלך על ' + catOf(settings, top[0]).name + ': ' + ils(top[1]) + ' ₪.');
+    if (big && big.amount >= 150) lines.push('ההוצאה הגדולה: ' + big.merchant + ', ' + ils(big.amount) + ' ₪.');
+  }
+  if (inc) lines.push('נכנסו ' + ils(inc) + ' ₪ הכנסות.');
+  return { from: s0, to: e0, spent, wcap, inc, lines, ok: spent <= wcap };
+}
+
+// ---------- סגירת חודש ----------
+export function monthClose(settings, txs, incs, m) {
+  const list = inMonth(txs, m);
+  const imported = list.filter(t => t.source === 'import').length;
+  const uncat = list.filter(t => !t.cat).length;
+  const routine = routineTotal(txs, m), total = monthTotal(txs, m), once = r2(total - routine);
+  const budget = totalBudget(settings) - (Number((catOf(settings, 'fund')).cap) || 0);
+  const sp = spentByCat(txs, m);
+  const rows = activeCats(settings).filter(c => c.k !== 'fund' && (c.cap > 0 || sp[c.k])).map(c => ({ k: c.k, name: c.name, icon: c.icon, spent: sp[c.k] || 0, cap: Number(c.cap) || 0, diff: r2((Number(c.cap) || 0) - (sp[c.k] || 0)) })).sort((a, b) => a.diff - b.diff);
+  const prev = addMonths(m, -1), prevRoutine = routineTotal(txs, prev);
+  const inc = incTotal(incs, m);
+  const lot = list.filter(t => t.cat === 'lotto' && Number(t.amount) > 0);
+  return { m, imported, uncat, routine, total, once, budget: r2(budget), rows, prev, prevRoutine, inc, lotto: lot.length, lottoAmt: lot.length ? Number(lot[0].amount) : null, net: r2(inc - total) };
+}
+
+// ---------- ספר הקריירה ----------
+// הכנסות ממשחק ומוזיקה מול כל מה שיצא על הקריירה (שוטף וחד־פעמי), לפי חודשים
+export function careerBook(txs, incs, year) {
+  const months = [];
+  for (let i = 1; i <= 12; i++) {
+    const m = year + '-' + pad(i);
+    const out = r2(inMonth(txs, m).filter(t => t.cat === 'career').reduce((s, t) => s + Number(t.amount), 0));
+    const inn = r2(incIn(incs, m).filter(x => x.kind === 'career').reduce((s, x) => s + Number(x.amount), 0));
+    if (out || inn) months.push({ m, in: inn, out, net: r2(inn - out) });
+  }
+  const tin = r2(months.reduce((s, x) => s + x.in, 0)), tout = r2(months.reduce((s, x) => s + x.out, 0));
+  const items = live(txs).filter(t => t.cat === 'career' && t.date.startsWith(year)).sort((a, b) => b.amount - a.amount).slice(0, 5);
+  const gigs = incs.filter(x => x.kind === 'career' && x.date.startsWith(year)).sort((a, b) => b.date.localeCompare(a.date));
+  return { year, months, in: tin, out: tout, net: r2(tin - tout), items, gigs };
+}
+
+// ---------- הצעת חלוקה ----------
+// לכל תחום: ממוצע שני החודשים המלאים האחרונים, התאמה למצב החיים, ועיגול ל־10.
+// בתחום שיש בו התחייבויות: סכום ההתחייבויות הפעילות, כי עליהן אין מה להתמקח.
+const TRIM = { bridge: { eat: .9, fun: .85, shop: .8, groom: .9, bit: .9 }, transition: { eat: .95, fun: .9, shop: .9 }, stable: {}, self: { eat: .95, fun: .9 } };
+export function suggestBudget(settings, txs, now = today()) {
+  const m1 = addMonths(ym(now), -1), m2 = addMonths(ym(now), -2);
+  const a = spentByCat(txs, m1), b = spentByCat(txs, m2);
+  const has2 = inMonth(txs, m2).length > 0;
+  const trim = TRIM[settings.mode] || {};
+  return activeCats(settings).map(c => {
+    const cur = Number(c.cap) || 0;
+    const fixed = (settings.commitments || []).filter(x => x.cat === c.k && x.payer === 'me' && x.status === 'active').reduce((s, x) => s + (Number(x.monthly) || 0), 0);
+    let sug = cur, why = 'נשאר כמו שהוא';
+    if (c.k === 'fund') { why = 'הקרן נקבעת לפי הקופות, לא לפי ההיסטוריה'; }
+    else if (c.k === 'lotto') { sug = Number(settings.lottoLast) || cur; why = 'לפי כלל הלוטו: הטופס הקודם'; }
+    else if (fixed > 0) { sug = Math.ceil(fixed / 10) * 10; why = 'סכום ההתחייבויות הפעילות: ' + ils(fixed, 2) + ' ₪'; }
+    else {
+      const avg = has2 ? ((a[c.k] || 0) + (b[c.k] || 0)) / 2 : (a[c.k] || 0);
+      if (avg > 0 || cur > 0) {
+        const f = trim[c.k] || 1;
+        sug = Math.max(Math.ceil(avg * f / 10) * 10, cur ? Math.ceil(cur * 0.5 / 10) * 10 : 0);
+        why = 'ממוצע ' + (has2 ? 'חודשיים' : 'החודש שעבר') + ': ' + ils(avg) + ' ₪' + (f < 1 ? ', פחות ' + Math.round((1 - f) * 100) + '% במצב הנוכחי' : '') + (sug > Math.ceil(avg * f / 10) * 10 ? '. לא יורדים מתחת לחצי מהתקרה בבת אחת' : '');
+      }
+    }
+    return { k: c.k, name: c.name, icon: c.icon, cur, sug, why };
+  });
 }
