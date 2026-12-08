@@ -152,22 +152,36 @@ export function readTable(rows) {
 }
 
 // ---------- נקודת כניסה ----------
+// מזהים את סוג הקובץ לפי התוכן שלו ולא לפי הסיומת, כי האייפון ואתרי הבנקים לא תמיד שומרים על סיומת נכונה.
+function htmlTableRows(text) {
+  const doc = new DOMParser().parseFromString(text, 'text/html');
+  const rows = [];
+  for (const tr of doc.querySelectorAll('tr')) rows.push([...tr.querySelectorAll('th,td')].map(td => td.textContent.replace(/\s+/g, ' ').trim()));
+  return rows;
+}
 export async function readFile(file) {
   const name = (file.name || '').toLowerCase();
-  if (name.endsWith('.pdf')) throw new Error('קובץ פי די אף עוד לא נקרא כאן. הורד מאתר ישראכרט את פירוט העסקאות כקובץ אקסל, או העלה את הפי די אף לסקיל בקלוד וקבל ממנו קובץ טבלה.');
-  if (name.endsWith('.json')) {
-    const j = JSON.parse(await file.text());
-    if (j && j.type === 'maagar-plans') return { kind: 'plans', data: j };
-    if (!j || j.type !== 'maagar-starter') throw new Error('זו לא חבילת פתיחה של המאגר');
-    return { kind: 'starter', data: j };
-  }
+  const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  const sig = String.fromCharCode(...head);
+  if (sig.startsWith('%PDF') || name.endsWith('.pdf')) throw new Error('קובץ פי די אף עוד לא נקרא באפליקציה. אני עובד על זה. בינתיים: באתר ישראכרט יש כפתור ייצוא לאקסל בפירוט העסקאות.');
+  if (head[0] === 0xD0 && head[1] === 0xCF && head[2] === 0x11 && head[3] === 0xE0) throw new Error('זה קובץ אקסל בפורמט הישן, שהאפליקציה עוד לא קוראת. שלח אותו לקלוד בשיחה, ואתאים את הקריאה בדיוק לקובץ שלך.');
   let rows;
-  if (name.endsWith('.xlsx')) rows = await parseXLSX(await file.arrayBuffer());
-  else if (name.endsWith('.csv') || name.endsWith('.txt')) rows = parseCSV(await file.text());
-  else throw new Error('אפשר לייבא קובץ אקסל, קובץ טבלה או חבילת פתיחה');
+  if (sig.startsWith('PK')) rows = await parseXLSX(await file.arrayBuffer());
+  else {
+    const text = await file.text();
+    const t = text.replace(/^\uFEFF/, '').trimStart();
+    if (t.startsWith('{')) {
+      const j = JSON.parse(t);
+      if (j && j.type === 'maagar-plans') return { kind: 'plans', data: j };
+      if (!j || j.type !== 'maagar-starter') throw new Error('זו לא חבילת פתיחה של המאגר');
+      return { kind: 'starter', data: j };
+    }
+    rows = t.startsWith('<') ? htmlTableRows(t) : parseCSV(t);
+  }
+  if (!rows || !rows.length) throw new Error('הקובץ ריק, או בפורמט שהאפליקציה לא מכירה. שלח אותו לקלוד בשיחה.');
   const table = readTable(rows);
   if (table) return { kind: 'table', rows: table };
   const st = readStatement(rows);
-  if (!st.rows.length) throw new Error('לא מצאתי בקובץ עסקאות. אם זה דוח של ישראכרט, שלח לי את מבנה העמודות ואתאים את הקריאה.');
+  if (!st.rows.length) throw new Error('הקובץ נפתח, אבל לא מצאתי בו עסקאות. שלח אותו לקלוד בשיחה, ואתאים את הקריאה למבנה שלו.');
   return { kind: 'statement', ...st };
 }
