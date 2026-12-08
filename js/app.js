@@ -179,6 +179,7 @@ function vHome() {
     ? `<div class="card" style="display:flex;flex-direction:column;gap:10px"><p class="h3">עוד אין תקציב</p>
        <p class="hint">בלי תקציב אין ממה לחשב כמה נשאר. שתי דרכים מהירות: לייבא את חבילת הפתיחה, שיש בה את התקציב ואת בתי העסק שלך, או לבנות תקציב לפי מה שהוצאת בפועל.</p>
        <label class="btn pri full">${ic('upload', 18)} ייבוא חבילת הפתיחה<input type="file" id="importFile" style="display:none"></label>
+       <button class="btn full" data-a="seed">טעינת חבילת הפתיחה בקוד</button>
        <button class="btn full" data-a="budgetFromHistory">תקציב לפי ההוצאות שלי</button></div>`
     : `<div class="card" style="background:var(--deep);color:#EEF3F2;border:0;border-radius:24px;padding:18px 18px 14px;display:flex;flex-direction:column;gap:6px">
        <p class="stat-k" style="color:#9FC3C6;margin:0">${left >= 0 ? 'נשאר לך להוציא ב' + esc(monthHe) : 'חרגת מהתקציב של ' + esc(monthHe)}</p>
@@ -592,6 +593,10 @@ function vSheet() {
   if (sh.type === 'importErr') return sheet('הייבוא לא הצליח', `<div class="card" style="display:flex;flex-direction:column;gap:8px"><p class="h3" style="margin:0">${esc(sh.title)}</p><p class="hint" style="margin:0">${esc(sh.text)}</p><p class="sub ltr" style="margin:0;text-align:right">${esc(sh.file)}</p></div>
     <p class="day">מה אפשר לייבא</p><div class="card" style="display:flex;flex-direction:column;gap:6px;line-height:1.6"><p style="margin:0"><b>דוח ישראכרט:</b> מתוך פירוט העסקאות באתר או באפליקציה של ישראכרט, אקסל או פי די אף.</p><p style="margin:0"><b>חבילת פתיחה:</b> הקובץ עם התקציב ובתי העסק שלך, מהשיחה עם קלוד.</p><p style="margin:0"><b>גיבוי או אירועים:</b> קבצים שהמאגר עצמו יצר.</p></div>
     <label class="btn pri full">${ic('upload', 18)} לבחור קובץ אחר<input type="file" id="importFile" style="display:none"></label>`);
+  if (sh.type === 'seed') return sheet('טעינת חבילת פתיחה בקוד', `<form data-form="seed" style="display:flex;flex-direction:column;gap:12px">
+    <p class="hint">החבילה שמורה בשרת מוצפנת, ורק הקוד שקיבלת בשיחה פותח אותה. הפענוח קורה כאן בטלפון, והחבילה נמחקת מהשרת אחרי הטעינה.</p>
+    <div class="field"><label for="sc">הקוד</label><input class="inp ltr" id="sc" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" required style="font-size:18px;letter-spacing:2px;text-align:center"></div>
+    <button class="btn pri full" type="submit" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'פותח…' : 'טעינה'}</button></form>`);
   if (sh.type === 'explain') return sheet('איך זה מחושב', `<div class="card" style="display:flex;flex-direction:column;gap:10px;line-height:1.6">
     <p style="margin:0"><b>התקציב</b> הוא סכום התקרות של כל 13 התחומים. משנים אותו בהגדרות, בתקציב ותחומים.</p>
     <p style="margin:0"><b>מה שהוצאת</b> הוא כל ההוצאות החודש: מהדוח, מאפל פיי, ממה שהוספת ידנית, וגם חד־פעמיות.</p>
@@ -611,7 +616,7 @@ function vSheet() {
 function vSettings(s) {
   const row = (a, icon, t, m) => `<button class="li" data-a="${a}"><span class="tl">${ic(icon)}</span><span class="grow"><span class="t"><span>${t}</span></span>${m ? `<p class="m">${m}</p>` : ''}</span></button>`;
   return sheet('הגדרות', `<p class="day">כסף</p><div class="list">${row('savings', 'wave', 'מאיפה אני חי: תיק, כרית וקו אדום', s.savings != null ? fmt(s.savings) + ' ₪' : 'עוד לא הוזן')}${row('budgetSheet', 'list', 'תקציב ותחומים', fmt(M.totalBudget(s)) + ' ₪ בחודש')}${row('mode', 'trend', 'מצב חיים', esc((M.MODES.find(x => x.k === s.mode) || {}).name || ''))}</div>
-  <p class="day">נתונים</p><div class="list"><label class="li" style="cursor:pointer"><span class="tl">${ic('upload')}</span><span class="grow"><span class="t"><span>ייבוא דוח או חבילת פתיחה</span></span><p class="m">קובץ אקסל של ישראכרט, קובץ טבלה מהסקיל, או חבילת הפתיחה</p></span><input type="file" id="importFile" style="display:none"></label>${row('backup', 'box', 'גיבוי מוצפן', 'קובץ אחד שנפתח רק עם מפתח הכספת')}${row('shortcuts', 'link', 'רישום אוטומטי מהאייפון', 'אפל פיי וביט, בלי להקליד')}${row('closeMonthAny', 'check', 'סגירת חודש', 'הטקס של תחילת החודש, גם באמצע')}</div>
+  <p class="day">נתונים</p><div class="list"><label class="li" style="cursor:pointer"><span class="tl">${ic('upload')}</span><span class="grow"><span class="t"><span>ייבוא דוח או חבילת פתיחה</span></span><p class="m">קובץ אקסל של ישראכרט, קובץ טבלה מהסקיל, או חבילת הפתיחה</p></span><input type="file" id="importFile" style="display:none"></label>${row('backup', 'box', 'גיבוי מוצפן', 'קובץ אחד שנפתח רק עם מפתח הכספת')}${row('seed', 'lock', 'טעינת חבילת פתיחה בקוד', 'בלי קובץ: מקלידים קוד, והחבילה נטענת')}${row('shortcuts', 'link', 'רישום אוטומטי מהאייפון', 'אפל פיי וביט, בלי להקליד')}${row('closeMonthAny', 'check', 'סגירת חודש', 'הטקס של תחילת החודש, גם באמצע')}</div>
   <p class="day">אבטחה</p><div class="list">${ui.pkEnrolled ? row('pkOff', 'face', 'פתיחה בזיהוי פנים: פעילה', 'לחיצה לכיבוי') : row('pkSetup', 'face', 'פתיחה בזיהוי פנים', 'מומלץ: פותח מהר וננעל לבד')}
   <div class="li" style="cursor:default"><span class="tl">${ic('lock')}</span><span class="grow"><span class="t"><span>נעילה אוטומטית</span></span><p class="m">אחרי כמה דקות ברקע (רק עם זיהוי פנים)</p></span><select class="inp" style="width:90px;height:40px" id="autolock">${[1, 5, 15, 60].map(v => `<option value="${esc(v)}" ${ui.autolock === v ? 'selected' : ''}>${v} דק׳</option>`).join('')}</select></div>
   ${row('passSheet', 'lock', 'החלפת סיסמת כספת', '')}</div>
@@ -681,6 +686,7 @@ const A = {
   goReview() { ui.txMonth = M.ym(M.today()); A.review(); },
   budgetFromHistory() { ui.sheet = { type: 'budget' }; ui.sheet.sug = M.suggestBudget(S(), store.txs()); render(); },
   explainHero() { ui.sheet = { type: 'explain' }; render(); },
+  seed() { ui.sheet = { type: 'seed' }; render(); },
   savings() { ui.sheet = { type: 'savings' }; render(); },
   withdraw() { ui.sheet = { type: 'withdraw' }; render(); },
   mode() { ui.sheet = { type: 'mode' }; render(); },
@@ -798,7 +804,7 @@ const A = {
   rkDone() { if (!document.getElementById('rkok').checked) return toast('סמן שמירה לפני שממשיכים'); ui.recoveryKey = null; enterMain(); },
   async importGo() {
     const p = ui.sheet.preview; ui.busy = true; render();
-    try { const n = await store.applyImport(p.apply); if (p.apply.settingsPatch) await recat(); ui.busy = false; ui.sheet = null; ui.tab = p.apply.create && p.apply.create.length || p.apply.replace ? 'tx' : 'runway'; ui.txView = 'list'; ui.txMonth = p.month || ui.txMonth; render(); toast('יובאו ' + n + ' רשומות'); }
+    try { const n = await store.applyImport(p.apply); if (p.apply.settingsPatch) await recat(); if (p.apply.seedId) api.deleteSeed(p.apply.seedId).catch(() => {}); ui.busy = false; ui.sheet = null; ui.tab = p.apply.create && p.apply.create.length || p.apply.replace ? 'tx' : 'runway'; ui.txView = 'list'; ui.txMonth = p.month || ui.txMonth; render(); toast('יובאו ' + n + ' רשומות'); }
     catch (e) { fail(e); }
   }
 };
@@ -817,6 +823,16 @@ async function recat(key) {
 function confirm(title, text, yes, fn, danger = true) { ui.sheet = { type: 'confirm', title, text, yes, fn, danger }; render(); }
 
 // ---------- ייבוא ----------
+function starterPreview(st, seedId) {
+  const s = S(), txs = store.txs();
+      const have = new Set(txs.map(t => t.date + '|' + t.amount + '|' + M.ruleKey(t.merchant)));
+      if (!st || !st.settings || !Array.isArray(st.settings.cats)) throw new Error('חבילת הפתיחה פגומה');
+      const create = (st.tx || []).slice(0, 20000).map(M.cleanTx).filter(Boolean).filter(t => !have.has(t.date + '|' + t.amount + '|' + M.ruleKey(t.merchant)));
+      st.settings = M.cleanSettings(st.settings);
+      const patch = Object.assign({}, st.settings, { savings: s.savings != null ? s.savings : st.settings.savings, savingsAt: s.savingsAt || st.settings.savingsAt, portfolio: s.portfolio || st.settings.portfolio || null, cushion: s.cushion || st.settings.cushion || null, withdrawals: (s.withdrawals || []).length ? s.withdrawals : (st.settings.withdrawals || []) });
+      ui.sheet = { type: 'import', preview: { month: create.length ? M.ym(create.map(t => t.date).sort().pop()) : null, lines: ['<b>חבילת פתיחה</b>', create.length + ' תנועות היסטוריות' + (create.length < (st.tx || []).length ? ' (השאר כבר קיימות)' : ''), 'תקציב של ' + fmt(st.settings.cats.reduce((a, c) => a + (c.cap || 0), 0)) + ' ₪ ב־' + st.settings.cats.length + ' תחומים', (st.settings.rules || []).length + ' בתי עסק מוכרים', (st.settings.commitments || []).length + ' התחייבויות, ' + (st.settings.funds || []).length + ' קופות'], warn: 'ההגדרות מהחבילה יחליפו את ההגדרות הנוכחיות. סכום החיסכון, אם כבר הזנת, נשמר.', apply: { create, settingsPatch: patch, seedId } } };
+}
+
 async function onImport(file) {
   try {
     const r = await IMP.readFile(file);
@@ -827,16 +843,7 @@ async function onImport(file) {
       ui.sheet = { type: 'import', preview: { month: null, lines: ['<b>אירועים מהיומן</b>', esc(add.length + ' אירועים חדשים'), ...add.map(p => esc(p.name + ' · ' + dayLabel(p.date) + ' · ' + (p.dir === 'in' ? 'הכנסה ' : 'הוצאה ') + fmt(p.amount) + ' ₪'))], warn: '', apply: { create: [], settingsPatch: { plans: (s.plans || []).concat(add) } } } };
       return render();
     }
-    if (r.kind === 'starter') {
-      const st = r.data;
-      const have = new Set(txs.map(t => t.date + '|' + t.amount + '|' + M.ruleKey(t.merchant)));
-      if (!st || !st.settings || !Array.isArray(st.settings.cats)) throw new Error('חבילת הפתיחה פגומה');
-      const create = (st.tx || []).slice(0, 20000).map(M.cleanTx).filter(Boolean).filter(t => !have.has(t.date + '|' + t.amount + '|' + M.ruleKey(t.merchant)));
-      st.settings = M.cleanSettings(st.settings);
-      const patch = Object.assign({}, st.settings, { savings: s.savings != null ? s.savings : st.settings.savings, savingsAt: s.savingsAt || st.settings.savingsAt, portfolio: s.portfolio || st.settings.portfolio || null, cushion: s.cushion || st.settings.cushion || null, withdrawals: (s.withdrawals || []).length ? s.withdrawals : (st.settings.withdrawals || []) });
-      ui.sheet = { type: 'import', preview: { month: create.length ? M.ym(create.map(t => t.date).sort().pop()) : null, lines: ['<b>חבילת פתיחה</b>', create.length + ' תנועות היסטוריות' + (create.length < (st.tx || []).length ? ' (השאר כבר קיימות)' : ''), 'תקציב של ' + fmt(st.settings.cats.reduce((a, c) => a + (c.cap || 0), 0)) + ' ₪ ב־' + st.settings.cats.length + ' תחומים', (st.settings.rules || []).length + ' בתי עסק מוכרים', (st.settings.commitments || []).length + ' התחייבויות, ' + (st.settings.funds || []).length + ' קופות'], warn: 'ההגדרות מהחבילה יחליפו את ההגדרות הנוכחיות. סכום החיסכון, אם כבר הזנת, נשמר.', apply: { create, settingsPatch: patch } } };
-      return render();
-    }
+    if (r.kind === 'starter') { starterPreview(r.data); return render(); }
     let rows = r.rows;
     if (r.kind === 'statement') rows = rows.map(x => { const g = M.categorize(s, x.merchant); return Object.assign({}, x, { guess: !!g && g.src === 'guess' && !x.recurring, cat: g ? g.cat : null, kind: g ? g.kind : (x.recurring ? 'fixed' : 'var') }); });
     const plan = M.reconcile(txs, rows);
@@ -948,6 +955,18 @@ const F = {
     await store.saveSettings({ commitments: list }); ui.sheet = null; render();
   },
 
+  async seed(fd) {
+    ui.busy = true; render();
+    try {
+      const rows = await api.listSeed();
+      if (!rows || !rows.length) throw new Error('אין חבילה שמחכה לטעינה. אם כבר טענת אותה, היא נמחקה אחרי הטעינה.');
+      let st = null, id = null;
+      for (const r of rows) { try { st = await IMP.openSeed(r.enc, String(fd.get('code') || '')); id = r.id; break; } catch (e) { /* קוד לא מתאים לשורה הזו */ } }
+      ui.busy = false;
+      if (!st) { toast('הקוד לא נכון. בודקים שהוקלד בדיוק כמו בשיחה'); return render(); }
+      starterPreview(st, id); render();
+    } catch (e) { fail(e); }
+  },
   async close(fd) {
     const s = S(), m = ui.sheet.m;
     const num = k => { const v = Number(String(fd.get(k) || '').replace(/[,₪\s]/g, '')); return String(fd.get(k) || '').trim() && isFinite(v) && v >= 0 ? v : null; };

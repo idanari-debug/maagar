@@ -228,6 +228,21 @@ function htmlTableRows(text) {
   for (const tr of doc.querySelectorAll('tr')) rows.push([...tr.querySelectorAll('th,td')].map(td => td.textContent.replace(/\s+/g, ' ').trim()));
   return rows;
 }
+// חבילת פתיחה שנשמרה בשרת מוצפנת בקוד: נפתחת רק כאן, עם הקוד
+export async function openSeed(enc, code) {
+  const te = new TextEncoder();
+  const clean = String(code).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (clean.length !== 16 || !String(enc).startsWith('s1.')) throw new Error('bad');
+  const bin = atob(enc.slice(3)), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  const base = await crypto.subtle.importKey('raw', te.encode(clean), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: u.slice(0, 16), iterations: 600000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const gz = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(16, 28), additionalData: te.encode('maagar-seed-v1') }, key, u.slice(28));
+  const text = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  const j = JSON.parse(text);
+  if (!j || j.type !== 'maagar-starter') throw new Error('bad');
+  return j;
+}
 function importError(title, text) { const e = new Error(title); e.importTitle = title; e.importText = text; return e; }
 export async function readFile(file) {
   const name = (file.name || '').toLowerCase();
@@ -238,6 +253,7 @@ export async function readFile(file) {
   if (sig.startsWith('%PDF')) {
     try { rows = await pdfRows(await file.arrayBuffer()); }
     catch (e) { console.warn('pdf', e); throw importError('לא הצלחתי לקרוא את הפי די אף', 'אפשר לנסות את קובץ האקסל של אותו דוח.'); }
+    if (rows.some(r => r.join(' ').includes('maagar-starter'))) throw importError('חבילת הפתיחה נשמרה כפי די אף', 'האייפון שמר את הקובץ כתמונה של הטקסט, ומזה אי אפשר לקרוא נתונים. אפשר לטעון את החבילה בקוד: בהגדרות, "טעינת חבילת פתיחה בקוד".');
   } else if (sig.startsWith('PK')) rows = await parseXLSX(await file.arrayBuffer());
   else {
     let text = await file.text();

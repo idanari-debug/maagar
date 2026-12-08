@@ -131,6 +131,9 @@ export async function deleteInbox(ids) {
   if (!ids.length) return;
   return parse(await req('/rest/v1/money_inbox?id=in.(' + ids.map(encodeURIComponent).join(',') + ')', { method: 'DELETE', headers: { Prefer: 'return=minimal' } }));
 }
+// ---------- חבילת פתיחה בקוד: שורה מוצפנת שנמחקת אחרי הטעינה ----------
+export async function listSeed() { return parse(await req('/rest/v1/money_seed?select=id,enc&order=created_at.desc&limit=5')); }
+export async function deleteSeed(id) { return parse(await req('/rest/v1/money_seed?id=eq.' + encodeURIComponent(id), { method: 'DELETE', headers: { Prefer: 'return=minimal' } })); }
 export const inboxUrl = () => CONFIG.url + '/functions/v1/maagar-inbox';
 
 // ---------- אימות דו־שלבי (אותו חשבון כמו במגירה) ----------
