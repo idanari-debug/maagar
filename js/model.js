@@ -53,7 +53,8 @@ export function defaultSettings() {
     income: { partial: 1500, target: 6000 },
     lottoLast: null,
     salary: { amount: null, day: 1 }, salaryPaid: {},
-    plans: [], closes: {}
+    plans: [], closes: {},
+    portfolio: null, cushion: null, withdrawals: []
   };
 }
 
@@ -314,7 +315,7 @@ export function insights(settings, txs, now = today()) {
   const prev = addMonths(m, -1);
   const a = routineTotal(txs, prev), b = routineTotal(txs, addMonths(m, -2));
   if (a && b && Math.abs(a - b) / b > 0.15) out.push('השגרה ב' + monthName(prev).split(' ')[0] + ' הייתה ' + (a > b ? 'גבוהה' : 'נמוכה') + ' ב־' + Math.round(Math.abs(a - b) / b * 100) + '% מהחודש שלפניו.');
-  if (settings.savings == null) out.push('עוד לא הזנת את סכום החיסכון. בלעדיו אי אפשר לחשב כמה זמן המאגר מחזיק.');
+  if (settings.savings == null) out.push('עוד לא הזנת את שווי התיק ואת הכרית. בלעדיהם אי אפשר לחשב כמה זמן המאגר מחזיק.');
   if (!out.length) out.push('שבוע שקט: כל התחומים בקצב של התקציב.');
   return out;
 }
@@ -486,6 +487,12 @@ export function cleanSettings(raw) {
   s.income = { partial: num(inc.partial, 1500, 0, 1e6), target: num(inc.target, 6000, 0, 1e6) };
   s.lottoLast = s.lottoLast == null ? null : num(s.lottoLast, null, 0, 1e5);
   s.nick = str(s.nick, 30);
+  const pf = s.portfolio && typeof s.portfolio === 'object' ? s.portfolio : null;
+  s.portfolio = pf ? { value: num(pf.value, 0, 0, 1e9), cost: num(pf.cost, 0, 0, 1e9), at: dateOk(pf.at) ? pf.at : null } : null;
+  const cu = s.cushion && typeof s.cushion === 'object' ? s.cushion : null;
+  s.cushion = cu ? { amount: num(cu.amount, 0, 0, 1e8), floor: num(cu.floor, 0, 0, 1e8), at: dateOk(cu.at) ? cu.at : null } : null;
+  s.withdrawals = (Array.isArray(s.withdrawals) ? s.withdrawals : []).filter(w => w && idOk(w.id) && dateOk(w.date)).slice(-500).map(w => ({ id: w.id, date: w.date, amount: num(w.amount, 0, 0, 1e7), gross: num(w.gross, 0, 0, 1e7), tax: num(w.tax, 0, 0, 1e7) }));
+  if (s.portfolio || s.cushion) { const t = availableFromFunding(s); if (t != null) s.savings = t; }
   return s;
 }
 export function cleanTx(t) {
@@ -499,4 +506,53 @@ export function cleanInc(i) {
   const amount = num(i.amount, NaN, 0, 1e7);
   if (!isFinite(amount) || amount <= 0) return null;
   return Object.assign({}, i, { amount: r2(amount), from: str(normMerchant(i.from), 60), kind: INC_KINDS.some(k => k.k === i.kind) ? i.kind : 'other' });
+}
+
+// ---------- מאיפה אני חי: תיק השקעות, כרית בעו״ש ומשיכות ----------
+// אומדן בלבד: מס רווחי הון של 25% על הרווח הנומינלי. החישוב המדויק תלוי בתיק.
+export const TAX = 0.25;
+export function funding(settings) {
+  const p = settings.portfolio || {}, c = settings.cushion || {};
+  const value = Number(p.value) || 0, cost = Math.min(Number(p.cost) || value, value);
+  const gain = Math.max(0, value - cost);
+  const tax = r2(gain * TAX);
+  const cushion = Number(c.amount) || 0, floor = Number(c.floor) || 0;
+  const has = value > 0 || cushion > 0;
+  return { has, value, cost, gain, tax, net: r2(value - tax), cushion, floor, total: r2(value - tax + cushion), gainShare: value ? gain / value : 0 };
+}
+// הסכום שהמאגר מודד: התיק נטו אחרי מס, ועוד הכרית
+export const availableFromFunding = settings => { const f = funding(settings); return f.has ? f.total : null; };
+// תרחיש ירידה בשוק: התיק יורד, המס יורד איתו, הכרית לא זזה
+export function dropRunway(settings, drop = 0.2, sc = 'none', now = today()) {
+  const f = funding(settings); if (!f.has || !f.value) return null;
+  const v = f.value * (1 - drop), g = Math.max(0, v - f.cost);
+  return runway(Object.assign({}, settings, { savings: r2(v - g * TAX + f.cushion) }), sc, null, now);
+}
+// כמה למשוך: מה שהחודש צפוי לעלות, פחות מה שיש בכרית מעל הרצפה
+export function withdrawPlan(settings, txs, now = today()) {
+  const f = funding(settings), m = ym(now);
+  let projected = 0;
+  for (const c of activeCats(settings)) projected += c.k === 'fund' ? (spentByCat(txs, m).fund || 0) : pace(settings, txs, c, now).projected;
+  // כשהחודש עוד כמעט ריק, הקצב לא אומר כלום, אז מתכננים לפי התקציב
+  const sparse = inMonth(txs, m).length < 3;
+  if (sparse) projected = Math.max(projected, totalBudget(settings));
+  projected = Math.round(projected);
+  const spare = Math.max(0, f.cushion - f.floor);
+  const need = Math.max(0, Math.ceil((projected - spare) / 50) * 50);
+  const gross = f.gainShare ? Math.ceil(need / (1 - f.gainShare * TAX)) : need;
+  const doneThisMonth = (settings.withdrawals || []).filter(w => ym(w.date) === m).reduce((s, w) => s + (Number(w.amount) || 0), 0);
+  return { sparse, projected, spare, need, gross, taxEst: r2(gross - need), doneThisMonth, nextCharge: addMonths(m, 1) };
+}
+export function withdrawStats(settings, now = today()) {
+  const y = now.slice(0, 4), list = (settings.withdrawals || []).slice().sort((a, b) => b.date.localeCompare(a.date));
+  const yr = list.filter(w => w.date.startsWith(y));
+  const sum = r2(yr.reduce((s, w) => s + (Number(w.amount) || 0), 0));
+  const tax = r2(yr.reduce((s, w) => s + (Number(w.tax) || 0), 0));
+  const months = new Set(yr.map(w => ym(w.date))).size;
+  const budget = totalBudget(settings);
+  const byMonth = {};
+  for (const w of list) byMonth[ym(w.date)] = r2((byMonth[ym(w.date)] || 0) + Number(w.amount));
+  const burn = budget || 1;
+  const dayPer100 = Math.round(1200 / burn * 30.4); // 100 ₪ פחות בחודש, במשך שנה
+  return { list, sum, tax, months, avg: months ? Math.round(sum / months) : 0, budget, byMonth, dayPer100 };
 }
