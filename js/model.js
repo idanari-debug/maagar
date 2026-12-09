@@ -42,7 +42,8 @@ const PART_NAMES = { save: 'השקעות מתוך ההכנסה', pace: 'קצב �
 // תחומים שלא זזים עם ההכנסה, לא למטה ולא למעלה: התחייבויות קבועות וכלל הלוטו
 export const LOCKED_DEFAULT = new Set(['ins', 'fit', 'subs']);
 // כללי החלוקה: כמה התחומים זזים מהעוגן, כמה עודף הולך קודם להשקעות, ותקציב לחודש בלי הכנסה
-export const PLAN_DEFAULT = { band: 0.4, investFloor: 2000, budget: null };
+// method: 'anchors' = עוגנים שאתה קובע, 'pct' = כל תחום מקבל את האחוז שלו מההכנסה לפי ההוצאות בחודשים הקודמים. cap = כמה תחום יכול לעלות מעל הרגיל בשיטת האחוזים
+export const PLAN_DEFAULT = { method: 'anchors', band: 0.4, cap: 0.4, investFloor: 2000, budget: null };
 
 export function defaultSettings() {
   return {
@@ -330,8 +331,8 @@ export function score(settings, txs, now = today(), incs = []) {
 
 // אותן הגדרות, כשהתקרה של כל תחום היא מה שהוקצה לו החודש ולא העוגן. כך הקצב, ההתרעות והביקורים מחושבים מול החודש האמיתי.
 export function withAlloc(settings, pl) {
-  const by = {}; for (const r of pl.rows) by[r.k] = r.over > 0 ? r.alloc : r.eff;
-  return Object.assign({}, settings, { cats: (settings.cats || []).map(c => by[c.k] != null ? Object.assign({}, c, { anchor: c.cap, cap: by[c.k] }) : c) });
+  const by = {}, us = {}; for (const r of pl.rows) { by[r.k] = r.over > 0 ? r.alloc : r.eff; us[r.k] = r.usual; }
+  return Object.assign({}, settings, { cats: (settings.cats || []).map(c => by[c.k] != null ? Object.assign({}, c, { anchor: us[c.k] != null ? us[c.k] : c.cap, cap: by[c.k] }) : c) });
 }
 
 // ---------- תובנות ליועץ ----------
@@ -415,12 +416,33 @@ export function fixedPart(settings, c) {
   return r2(Math.min(Number(c.cap) || 0, sum));
 }
 
+// הרגיל של כל תחום: ממוצע ההוצאה בשלושת החודשים הקודמים שיש בהם תנועות (בלי החודש הנוכחי)
+export function usualByCat(txs, now = today(), n = 3) {
+  const m0 = ym(now), months = [];
+  const has = new Set(live(txs).map(t => ym(t.date)));
+  for (let i = 1; i <= 12 && months.length < n; i++) { const m = addMonths(m0, -i); if (has.has(m)) months.push(m); }
+  const out = {};
+  for (const m of months) { const sp = spentByCat(txs, m); for (const k in sp) out[k] = (out[k] || 0) + sp[k]; }
+  for (const k in out) out[k] = r2(Math.max(0, out[k]) / months.length);
+  return { by: out, months };
+}
+
 export function monthPlan(settings, txs, incs, now = today()) {
   const m = ym(now), p = planOf(settings);
   const band = Math.min(0.5, Math.max(0, Number(p.band) || 0));
   const floor = Math.max(0, Number(p.investFloor) || 0);
   const cats = activeCats(settings);
-  const base = cats.map(c => { const anchor = Number(c.cap) || 0, fx = fixedPart(settings, c); return { c, anchor, fx, va: r2(anchor - fx) }; });
+  const method = p.method === 'pct' ? 'pct' : 'anchors', cap = Math.max(0, Number(p.cap) || 0);
+  const hist = method === 'pct' ? usualByCat(txs, now) : null;
+  const learned = !!(hist && hist.months.length);
+  // בשיטת האחוזים "הרגיל" נלמד מההיסטוריה. תחום קבוע, או כשאין עדיין היסטוריה, נשען על העוגן.
+  const base = cats.map(c => {
+    const anchor = Number(c.cap) || 0, fx = fixedPart(settings, c);
+    // פחות משלושה חודשי היסטוריה: החודשים החסרים מתמלאים מהעוגן, כדי שתחום לא יקבל אפס רק כי עוד לא היו בו הוצאות
+    const nm = learned ? hist.months.length : 0;
+    const usual = learned && !c.locked ? Math.max(fx, ((hist.by[c.k] || 0) * nm + anchor * Math.max(0, 3 - nm)) / Math.max(3, nm)) : anchor;
+    return { c, anchor, usual, fx, va: r2(usual - fx) };
+  });
   const F = r2(base.reduce((s, x) => s + x.fx, 0));
   const A = r2(base.reduce((s, x) => s + x.va, 0));
   const got = incTotal(incs || [], m);
@@ -429,24 +451,28 @@ export function monthPlan(settings, txs, incs, now = today()) {
   if (I <= 0) { source = 'budget'; I = p.budget != null && Number(p.budget) > 0 ? Number(p.budget) : r2(F + A); }
   const V = r2(I - F);
   let k = 1;
-  if (A > 0 && V >= A) k = 1 + Math.min(band, Math.max(0, V - A - floor) / 2 / A);
+  if (method === 'pct') {
+    // כל תחום מקבל את האחוז שלו ממה שנשאר אחרי הקבועים. ההשקעות לוקחות קודם עד הרצפה, ותחום לא עולה מעל הרגיל ועוד התקרה. אין רצפה: פחות הכנסה, פחות לכל תחום.
+    const dist = Math.max(0, V >= A ? V - Math.min(V - A, floor) : V);
+    k = A > 0 ? Math.min(1 + cap, dist / A) : 1;
+  } else if (A > 0 && V >= A) k = 1 + Math.min(band, Math.max(0, V - A - floor) / 2 / A);
   else if (A > 0) k = Math.max(1 - band, V / A);
   // החלק המשתנה של כל תחום זז יחד, ו־5% ממנו יוצאים למרווח החודשי שסופג חריגות קטנות
   const sp = spentByCat(txs, m);
   let pot = 0;
-  const rows = base.map(({ c, anchor, fx, va }) => {
+  const rows = base.map(({ c, anchor, usual, fx, va }) => {
     const full = va > 0 ? r10(va * k) : 0;
     pot += full;
     const vAlloc = va > 0 ? r10(full * (1 - BUFFER_PCT)) : 0;
     const alloc = r2(fx + vAlloc);
     const spent = r2(sp[c.k] || 0);
-    const minAlloc = r2(fx + (va > 0 ? Math.min(vAlloc, r10(va * (1 - band))) : 0));
-    return { k: c.k, name: c.name, icon: c.icon, locked: !!c.locked, anchor, fixedPart: fx, alloc, spent, minAlloc, over: r2(Math.max(0, spent - alloc)), trim: 0 };
+    const minAlloc = method === 'pct' ? fx : r2(fx + (va > 0 ? Math.min(vAlloc, r10(va * (1 - band))) : 0));
+    return { k: c.k, name: c.name, icon: c.icon, locked: !!c.locked, anchor, usual: r2(usual), share: A > 0 && va > 0 ? va / A : 0, fixedPart: fx, alloc, spent, minAlloc, over: r2(Math.max(0, spent - alloc)), trim: 0 };
   });
   pot = r2(pot);
   const buffer = r2(pot - rows.reduce((s, r) => s + (r.alloc - r.fixedPart), 0));
   // חסר אמיתי רק כשהתחומים כבר בצמצום המקסימלי. פערי עיגול קטנים לא נחשבים חסר.
-  const atFloor = A > 0 && V < A * (1 - band);
+  const atFloor = method === 'pct' ? V < 0 : A > 0 && V < A * (1 - band);
   const invest = r2(Math.max(0, V - pot)), gap = atFloor ? r2(Math.max(0, pot - V)) : 0;
   // מפל הקיזוז: חריגה נספגת קודם במרווח, אחר כך במה שלא הוצא בתחומים אחרים (עד הרצפה שלהם), ורק בסוף בהשקעות
   const unsorted = r2(sp.none || 0);
@@ -479,7 +505,7 @@ export function monthPlan(settings, txs, incs, now = today()) {
   const day = Number(now.slice(8, 10)), daysLeft = dim(m) - day + 1;
   const state = gap > 0 ? 'short' : k < 0.995 ? 'tight' : k > 1.005 ? 'roomy' : 'normal';
   return {
-    m, source, income: I, got, expected, fixed: F, anchors: A, k: Math.round(k * 1000) / 1000, pct: Math.round((k - 1) * 100),
+    m, method, cap, learned, histMonths: hist ? hist.months : [], source, income: I, got, expected, fixed: F, anchors: A, k: Math.round(k * 1000) / 1000, pct: Math.round((k - 1) * 100),
     band, floor, invest, gap, rows, over, unsorted, overSum, buffer, fromBuffer, bufferLeft, trims, fromOthers, fromInvest,
     liveInvest, allocFlex, spentFlex, left, perDay: left > 0 ? Math.floor(left / daysLeft) : 0, daysLeft, state,
     spentAll: monthTotal(txs, m)
@@ -635,7 +661,7 @@ export function cleanSettings(raw) {
   const inc = s.income && typeof s.income === 'object' ? s.income : {};
   s.income = { partial: num(inc.partial, 1500, 0, 1e6), target: num(inc.target, 6000, 0, 1e6) };
   const pl = s.plan && typeof s.plan === 'object' ? s.plan : {};
-  s.plan = { band: num(pl.band, PLAN_DEFAULT.band, 0, 0.5), investFloor: num(pl.investFloor, PLAN_DEFAULT.investFloor, 0, 1e6), budget: pl.budget == null || pl.budget === '' ? null : num(pl.budget, null, 0, 1e6) };
+  s.plan = { method: pl.method === 'pct' ? 'pct' : 'anchors', cap: num(pl.cap, PLAN_DEFAULT.cap, 0, 1), band: num(pl.band, PLAN_DEFAULT.band, 0, 0.5), investFloor: num(pl.investFloor, PLAN_DEFAULT.investFloor, 0, 1e6), budget: pl.budget == null || pl.budget === '' ? null : num(pl.budget, null, 0, 1e6) };
   s.lottoLast = s.lottoLast == null ? null : num(s.lottoLast, null, 0, 1e5);
   s.nick = str(s.nick, 30);
   const pf = s.portfolio && typeof s.portfolio === 'object' ? s.portfolio : null;

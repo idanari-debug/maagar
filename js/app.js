@@ -197,7 +197,8 @@ function vHome() {
     ? 'עוד לא נרשמה הכנסה החודש, אז החלוקה לפי ' + (s.plan && s.plan.budget ? 'התקציב לחודש בלי הכנסה' : 'סכום העוגנים')
     : [incList.slice(0, 3).map(i => i.from + ' ' + fmt(i.amount)).join(' · '), pl.expected ? 'צפוי עוד ' + fmt(pl.expected) : ''].filter(Boolean).join(' · ');
   const lockedNames = pl.rows.filter(r => r.fixedPart > 0).map(r => r.locked ? r.name : r.name + ' (המנויים)').slice(0, 3).join(', ');
-  const flexSub = M.STATE_NAME[pl.state] + (pl.pct ? ' · ' + Math.abs(pl.pct) + '% ' + (pl.pct > 0 ? 'מעל' : 'מתחת ל') + 'עוגנים' : ' · בדיוק לפי העוגנים');
+  const refWord = pl.method === 'pct' ? 'רגיל' : 'עוגנים';
+  const flexSub = (pl.method === 'pct' ? 'לפי אחוזים · ' : '') + M.STATE_NAME[pl.state] + (pl.pct ? ' · ' + Math.abs(pl.pct) + '% ' + (pl.pct > 0 ? 'מעל ה' : 'מתחת ל') + refWord : ' · בדיוק לפי ה' + refWord);
   const inv = pl.liveInvest;
   let invSub, invCls = '';
   if (pl.source === 'budget') invSub = 'יעד ייקבע כשתירשם הכנסה';
@@ -267,7 +268,7 @@ function catRow(c, p, wv, row, pl) {
   const rest = M.r2(p.cap - p.spent);
   let note = p.cap ? 'הוצאת ' + fmt(p.spent) + ' מתוך ' + fmt(p.cap) : 'הוצאת ' + fmt(p.spent) + ', אין תקרה לתחום';
   if (c.locked) note = 'קבוע · ' + note;
-  else if (c.anchor != null && Math.abs(c.anchor - p.cap) >= 10) note += ' · העוגן ' + fmt(c.anchor);
+  else if (c.anchor != null && Math.abs(c.anchor - p.cap) >= 10) note += (pl && pl.method === 'pct' ? ' · הרגיל ' : ' · העוגן ') + fmt(c.anchor);
   if (absorbed) note += ' · החריגה קוזזה, ההשקעות לא נפגעו';
   if (row && row.trim > 0) note += ' · ' + fmt(row.trim) + ' הועברו לכיסוי חריגה';
   if (wv) note += ' · ' + (wv.visits === 0 ? 'אין עוד ביקורים בתקרה של השבוע' : (wv.visits === 1 ? 'ביקור אחד' : wv.visits + ' ביקורים') + ' נשארו השבוע');
@@ -445,10 +446,15 @@ function vSheet() {
     <p class="sub">סה״כ עוגנים: ${fmt(M.totalBudget(s))} ₪</p>
     <p class="day">כללי החלוקה</p>
     <div class="card" style="display:flex;flex-direction:column;gap:10px">
-    <div class="field"><label for="pb">כמה התחומים זזים מהעוגן, לכל כיוון</label><select class="inp" id="pb" name="band">${[20, 30, 40, 50].map(v => `<option value="${v}" ${b === v ? 'selected' : ''}>עד ${v}%</option>`).join('')}</select></div>
+    <fieldset class="seg2"><legend>שיטת החלוקה</legend>
+      <label><input type="radio" name="method" value="anchors" ${pl.method !== 'pct' ? 'checked' : ''}><span><b>עוגנים</b>אתה קובע סכום לכל תחום, והכל זז יחד לפי ההכנסה</span></label>
+      <label><input type="radio" name="method" value="pct" ${pl.method === 'pct' ? 'checked' : ''}><span><b>אחוזים</b>כל תחום מקבל את האחוז שלו מההכנסה, לפי ההוצאות בחודשים הקודמים</span></label></fieldset>
+    ${(() => { const pp = M.monthPlan(Object.assign({}, s, { plan: Object.assign({}, pl, { method: 'pct' }) }), store.txs(), store.incs()); const r = pp.rows.filter(x => x.share > 0).sort((a, b) => b.share - a.share); return pp.learned ? `<div class="pcts"><p class="sub" style="margin:0">מה כל תחום תופס, לפי ${pp.histMonths.length === 1 ? 'החודש האחרון' : pp.histMonths.length + ' החודשים האחרונים'}:</p>${r.map(x => `<div class="score-part"><span>${esc(x.name)}</span><span class="num">${Math.round(x.share * 100)}% · ${fmt(x.usual)} ₪</span></div>`).join('')}${pp.histMonths.length < 3 ? '<p class="sub" style="margin:4px 0 0">עד שיצטברו שלושה חודשים, החודשים החסרים מתמלאים מהעוגנים.</p>' : ''}</div>` : '<p class="sub" style="margin:0">לשיטת האחוזים צריך לפחות חודש אחד של הוצאות. עד אז היא נשענת על העוגנים.</p>'; })()}
+    <div class="field"><label for="pb">שיטת העוגנים: כמה התחומים זזים, לכל כיוון</label><select class="inp" id="pb" name="band">${[20, 30, 40, 50].map(v => `<option value="${v}" ${b === v ? 'selected' : ''}>עד ${v}%</option>`).join('')}</select></div>
+    <div class="field"><label for="pc">שיטת האחוזים: כמה תחום יכול לעלות מעל הרגיל</label><select class="inp" id="pc" name="cap">${[10, 20, 30, 40, 50].map(v => `<option value="${v}" ${Math.round(pl.cap * 100) === v ? 'selected' : ''}>עד ${v}%</option>`).join('')}</select></div>
     <div class="field"><label for="pf">עודף עד הסכום הזה הולך כולו להשקעות (₪)</label><input class="inp num" id="pf" name="floor" inputmode="numeric" value="${esc(pl.investFloor)}"></div>
     <div class="field"><label for="pm">תקציב לחודש בלי הכנסה (₪)</label><input class="inp num" id="pm" name="mbudget" inputmode="numeric" value="${esc(pl.budget == null ? '' : pl.budget)}" placeholder="ריק = סכום העוגנים"></div>
-    <p class="sub">מעל סכום ההשקעה הזה, חצי מהעודף מרחיב את התחומים, עד התקרה של הטווח.</p></div>
+    <p class="sub">בשתי השיטות, עודף עד הסכום הזה הולך קודם להשקעות. בעוגנים, מעליו חצי מהעודף מרחיב את התחומים. באחוזים, השאר מתחלק לפי האחוזים עד התקרה.</p></div>
     <button class="btn pri full" type="submit">שמירה</button></form>`);
   }
   if (sh.type === 'fund') {
@@ -655,10 +661,10 @@ function vSheet() {
   if (sh.type === 'explain') {
     const pl = M.monthPlan(s, store.txs(), store.incs()), b = Math.round(pl.band * 100);
     const line = (k, v) => `<div class="score-part"><span>${esc(k)}</span><span class="num">${v}</span></div>`;
-    return sheet('איך החודש מחושב', `<div class="card" style="display:flex;flex-direction:column;gap:2px">
+    return sheet(pl.method === 'pct' ? 'איך החודש מחושב · שיטת האחוזים' : 'איך החודש מחושב · שיטת העוגנים', `<div class="card" style="display:flex;flex-direction:column;gap:2px">
       ${line(pl.source === 'budget' ? 'התקציב לחודש (אין הכנסה רשומה)' : 'נכנס' + (pl.expected ? ', כולל צפוי' : ''), fmt(pl.income) + ' ₪')}
       ${line('יורד קודם: קבועים, לא זזים', fmt(pl.fixed) + ' ₪')}
-      ${line('העוגנים של התחומים', fmt(pl.anchors) + ' ₪')}
+      ${line(pl.method === 'pct' ? (pl.learned ? 'הרגיל של התחומים, ' + (pl.histMonths.length >= 3 ? 'ממוצע 3 חודשים' : (pl.histMonths.length === 1 ? 'חודש אחד' : 'חודשיים') + ' ועוד העוגנים') : 'הרגיל של התחומים (עוד אין היסטוריה, לפי העוגנים)') : 'העוגנים של התחומים', fmt(pl.anchors) + ' ₪')}
       ${line('המצב', esc(M.STATE_NAME[pl.state]) + (pl.pct ? ' · ' + Math.abs(pl.pct) + '% ' + (pl.pct > 0 ? 'מעל' : 'מתחת') : ''))}
       ${line('הוקצה לתחומים', fmt(pl.allocFlex) + ' ₪')}
       ${line('מתוכם מרווח לחריגות', fmt(pl.buffer) + ' ₪')}
@@ -671,8 +677,10 @@ function vSheet() {
     <div class="card" style="display:flex;flex-direction:column;gap:10px;line-height:1.6">
     <p style="margin:0"><b>הבסיס</b> הוא מה שנכנס החודש, ועוד הכנסה צפויה שסימנת כסגורה. חודש בלי הכנסה רשומה מתחלק לפי ${s.plan && s.plan.budget ? 'התקציב שקבעת לחודש כזה' : 'סכום העוגנים'}.</p>
     <p style="margin:0"><b>הקבועים</b> יורדים קודם ולא זזים לשום כיוון. אפשר לסמן תחום כקבוע בעוגנים ותחומים.</p>
-    <p style="margin:0"><b>שאר התחומים</b> זזים יחד מהעוגן שלהם: בחודש חלש עד ${b}% למטה, בחודש מרווח עד ${b}% למעלה.</p>
-    <p style="margin:0"><b>העודף</b> הולך קודם להשקעות, עד ${fmt(pl.floor)} ₪. רק מעליהם, חצי מהעודף מרחיב את התחומים.</p>
+    ${pl.method === 'pct' ? `<p style="margin:0"><b>שיטת האחוזים:</b> כל תחום מקבל את האחוז שהוא תפס בהוצאות שלך${pl.learned ? ' ב־' + pl.histMonths.length + ' החודשים האחרונים' : ''}, מתוך מה שנשאר אחרי הקבועים. פחות הכנסה, פחות לכל תחום.</p>
+    <p style="margin:0"><b>התקרה:</b> תחום לא עולה מעל הרגיל שלו ועוד ${Math.round(pl.cap * 100)}%, גם בחודש רווחי מאוד.</p>
+    <p style="margin:0"><b>ההשקעות</b> לוקחות קודם, עד ${fmt(pl.floor)} ₪, ורק אחר כך מתחלק השאר לתחומים. מה שנשאר מעל התקרות הולך להשקעות.</p>` : `<p style="margin:0"><b>שאר התחומים</b> זזים יחד מהעוגן שלהם: בחודש חלש עד ${b}% למטה, בחודש מרווח עד ${b}% למעלה.</p>
+    <p style="margin:0"><b>העודף</b> הולך קודם להשקעות, עד ${fmt(pl.floor)} ₪. רק מעליהם, חצי מהעודף מרחיב את התחומים.</p>`}
     <p style="margin:0"><b>המרווח</b> הוא 5% מהתחומים, בשורה נפרדת. מה שלא ינוצל עד סוף החודש עובר להשקעות.</p>
     <p style="margin:0"><b>חריגה</b> בתחום נספגת קודם במרווח. אם הוא נגמר, היא מקוזזת ממה שעוד לא הוצא בתחומים אחרים, באופן יחסי ולא מתחת לרצפה שלהם. רק אם גם זה נגמר, היא יורדת מההשקעות.</p>
     <p style="margin:0"><b>תחום קבוע</b> לא זז. בתחום גמיש עם מנויים, כמו השקעה בקריירה, רק המנויים קבועים והשאר זז.</p></div>
@@ -1030,7 +1038,7 @@ const F = {
     const cats = s.cats.map((c, i) => Object.assign({}, c, { name: String(fd.get('n' + i) || c.name).trim() || c.name, cap: Math.max(0, Number(fd.get('c' + i)) || 0), locked: !!fd.get('l' + i) }));
     const n = k => { const v = Number(String(fd.get(k) || '').replace(/[,₪\s]/g, '')); return isFinite(v) && v >= 0 ? v : null; };
     const mb = String(fd.get('mbudget') || '').trim() ? n('mbudget') : null;
-    const plan = { band: Math.min(0.5, Math.max(0, (n('band') || 40) / 100)), investFloor: n('floor') == null ? M.PLAN_DEFAULT.investFloor : n('floor'), budget: mb };
+    const plan = { method: fd.get('method') === 'pct' ? 'pct' : 'anchors', cap: Math.min(1, Math.max(0, (n('cap') || 40) / 100)), band: Math.min(0.5, Math.max(0, (n('band') || 40) / 100)), investFloor: n('floor') == null ? M.PLAN_DEFAULT.investFloor : n('floor'), budget: mb };
     await store.saveSettings({ cats, plan }); back(); toast('העוגנים והכללים עודכנו');
   },
   async fund(fd) {
