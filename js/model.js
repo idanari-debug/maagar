@@ -40,7 +40,7 @@ const WEIGHTS = { save: 30, pace: 30, goals: 10, fixed: 10, log: 20 };
 const PART_NAMES = { save: 'השקעות מתוך ההכנסה', pace: 'קצב מול התקציב', goals: 'התקדמות לקופות', fixed: 'סדר בקבועים', log: 'שלמות הרישום' };
 
 // תחומים שלא זזים עם ההכנסה, לא למטה ולא למעלה: התחייבויות קבועות וכלל הלוטו
-export const LOCKED_DEFAULT = new Set(['ins', 'fit', 'subs', 'lotto']);
+export const LOCKED_DEFAULT = new Set(['ins', 'fit', 'subs']);
 // כללי החלוקה: כמה התחומים זזים מהעוגן, כמה עודף הולך קודם להשקעות, ותקציב לחודש בלי הכנסה
 export const PLAN_DEFAULT = { band: 0.4, investFloor: 2000, budget: null };
 
@@ -311,7 +311,7 @@ export function score(settings, txs, now = today(), incs = []) {
   const pl = monthPlan(settings, txs, incs, now);
   const sA = withAlloc(settings, pl);
   const parts = {};
-  parts.save = pl.source === 'budget' ? 50 : pl.invest > 0 ? clamp(pl.liveInvest / pl.invest * 100) : pl.gap > 0 ? clamp(40 - (pl.overSum / Math.max(1, pl.allocFlex)) * 200) : clamp(60 - (pl.overSum / Math.max(1, pl.allocFlex)) * 200);
+  parts.save = pl.source === 'budget' ? 50 : pl.invest > 0 ? clamp(pl.liveInvest / pl.invest * 100) : clamp((pl.gap > 0 ? 40 : 60) - (pl.fromInvest / Math.max(1, pl.allocFlex)) * 200);
   const cats = activeCats(sA).filter(c => c.cap > 0 && c.k !== 'fund');
   let pen = 0, tot = 0;
   for (const c of cats) { const p = pace(sA, txs, c, now); tot += c.cap; pen += Math.max(0, p.projected - c.cap); }
@@ -330,7 +330,7 @@ export function score(settings, txs, now = today(), incs = []) {
 
 // אותן הגדרות, כשהתקרה של כל תחום היא מה שהוקצה לו החודש ולא העוגן. כך הקצב, ההתרעות והביקורים מחושבים מול החודש האמיתי.
 export function withAlloc(settings, pl) {
-  const by = {}; for (const r of pl.rows) by[r.k] = r.alloc;
+  const by = {}; for (const r of pl.rows) by[r.k] = r.over > 0 ? r.alloc : r.eff;
   return Object.assign({}, settings, { cats: (settings.cats || []).map(c => by[c.k] != null ? Object.assign({}, c, { anchor: c.cap, cap: by[c.k] }) : c) });
 }
 
@@ -355,9 +355,12 @@ export function insights(settings, txs, now = today(), pl = null) {
   if (a && b && Math.abs(a - b) / b > 0.15) out.push('השגרה ב' + monthName(prev).split(' ')[0] + ' הייתה ' + (a > b ? 'גבוהה' : 'נמוכה') + ' ב־' + Math.round(Math.abs(a - b) / b * 100) + '% מהחודש שלפניו.');
   if (pl) {
     if (pl.source === 'budget') out.push('עוד לא נרשמה הכנסה החודש, אז החלוקה לפי התקציב שקבעת. הכנסה שתירשם תעדכן הכל מיד.');
-    else if (pl.overSum > 0 && pl.invest > 0) out.push('החריגות החודש הורידו ' + ils(pl.overSum) + ' ₪ מהסכום להשקעות. נשארו ' + ils(Math.max(0, pl.liveInvest)) + ' ₪ מתוך ' + ils(pl.invest) + ' ₪.');
     else if (pl.gap > 0) out.push('ההכנסה החודש לא מכסה גם אחרי צמצום של ' + Math.round(pl.band * 100) + '% בכל התחומים. חסרים ' + ils(pl.gap) + ' ₪, שיגיעו מהכרית.');
-    else if (pl.invest > 0) out.push('החודש מכוון להשקיע ' + ils(pl.invest) + ' ₪. כל חריגה תרד מהסכום הזה, וכל מה שנחסך יתווסף לו בסוף החודש.');
+    else if (pl.fromInvest > 0) out.push('החריגות החודש גדולות מהמרווח וממה שהיה פנוי בתחומים אחרים, ולכן ' + ils(pl.fromInvest) + ' ₪ ירדו מההשקעות. כדאי להאט עד סוף החודש.');
+    else if (pl.overSum > 0) out.push('חריגות של ' + ils(pl.overSum) + ' ₪ קוזזו' + (pl.fromBuffer ? ' מהמרווח' : '') + (pl.fromOthers ? (pl.fromBuffer ? ' ו' : ' ') + 'מתחומים עם מקום פנוי' : '') + '. ההשקעות לא נפגעו.');
+    else if (pl.invest > 0) out.push('החודש מכוון להשקיע ' + ils(pl.invest) + ' ₪. חריגות נספגות קודם במרווח ובתחומים עם מקום פנוי, וכל מה שנחסך יתווסף להשקעות בסוף החודש.');
+    const lot = pl.rows.find(r => r.k === 'lotto');
+    if (lot && settings.lottoLast && lot.eff < Number(settings.lottoLast) && (pl.state === 'tight' || pl.state === 'short')) out.push('החודש הצפוף לא משאיר מקום לטופס לוטו בסכום של הקודם. אפשר לדלג החודש.');
   }
   if (!out.length) out.push('שבוע שקט: כל התחומים בקצב של התקציב.');
   return out;
@@ -404,52 +407,81 @@ export const incTotal = (incs, m) => r2(incIn(incs, m).reduce((s, i) => s + Numb
 export const planOf = settings => Object.assign({}, PLAN_DEFAULT, settings.plan || {});
 const r10 = x => Math.round(x / 10) * 10;
 
+export const BUFFER_PCT = 0.05;
+// החלק הקבוע של תחום: התחייבויות פעילות שלך שרשומות בו (מנוי לכלי בתחום הקריירה, למשל), עד גובה העוגן
+export function fixedPart(settings, c) {
+  if (c.locked) return Number(c.cap) || 0;
+  const sum = (settings.commitments || []).filter(x => x.cat === c.k && x.payer === 'me' && x.status === 'active').reduce((s, x) => s + (Number(x.monthly) || 0), 0);
+  return r2(Math.min(Number(c.cap) || 0, sum));
+}
+
 export function monthPlan(settings, txs, incs, now = today()) {
   const m = ym(now), p = planOf(settings);
   const band = Math.min(0.5, Math.max(0, Number(p.band) || 0));
   const floor = Math.max(0, Number(p.investFloor) || 0);
   const cats = activeCats(settings);
-  const locked = cats.filter(c => c.locked), flex = cats.filter(c => !c.locked);
-  const F = r2(locked.reduce((s, c) => s + (Number(c.cap) || 0), 0));
-  const A = r2(flex.reduce((s, c) => s + (Number(c.cap) || 0), 0));
+  const base = cats.map(c => { const anchor = Number(c.cap) || 0, fx = fixedPart(settings, c); return { c, anchor, fx, va: r2(anchor - fx) }; });
+  const F = r2(base.reduce((s, x) => s + x.fx, 0));
+  const A = r2(base.reduce((s, x) => s + x.va, 0));
   const got = incTotal(incs || [], m);
   const expected = r2((settings.plans || []).filter(x => !x.done && x.dir === 'in' && x.sure !== false && x.date && ym(x.date) === m && x.date >= now).reduce((s, x) => s + (Number(x.amount) || 0), 0));
   let source = 'income', I = r2(got + expected);
   if (I <= 0) { source = 'budget'; I = p.budget != null && Number(p.budget) > 0 ? Number(p.budget) : r2(F + A); }
   const V = r2(I - F);
-  let k = 1, invest = 0, gap = 0;
-  if (A <= 0) invest = Math.max(0, V);
-  else if (V >= A) {
-    const extra = Math.max(0, V - A - floor);
-    k = 1 + Math.min(band, extra / 2 / A);
-    invest = V - A * k;
-  } else {
-    k = Math.max(1 - band, V / A);
-    gap = Math.max(0, A * k - V);
-  }
+  let k = 1;
+  if (A > 0 && V >= A) k = 1 + Math.min(band, Math.max(0, V - A - floor) / 2 / A);
+  else if (A > 0) k = Math.max(1 - band, V / A);
+  // החלק המשתנה של כל תחום זז יחד, ו־5% ממנו יוצאים למרווח החודשי שסופג חריגות קטנות
   const sp = spentByCat(txs, m);
-  const rows = cats.map(c => {
-    const anchor = Number(c.cap) || 0;
-    const alloc = c.locked ? anchor : r10(anchor * k);
+  let pot = 0;
+  const rows = base.map(({ c, anchor, fx, va }) => {
+    const full = va > 0 ? r10(va * k) : 0;
+    pot += full;
+    const vAlloc = va > 0 ? r10(full * (1 - BUFFER_PCT)) : 0;
+    const alloc = r2(fx + vAlloc);
     const spent = r2(sp[c.k] || 0);
-    return { k: c.k, name: c.name, icon: c.icon, locked: !!c.locked, anchor, alloc, spent, left: r2(alloc - spent), over: r2(Math.max(0, spent - alloc)) };
+    const minAlloc = r2(fx + (va > 0 ? Math.min(vAlloc, r10(va * (1 - band))) : 0));
+    return { k: c.k, name: c.name, icon: c.icon, locked: !!c.locked, anchor, fixedPart: fx, alloc, spent, minAlloc, over: r2(Math.max(0, spent - alloc)), trim: 0 };
   });
-  // העיגול ל־10 לא אמור לשנות את הסכום להשקעות: מה שהעיגול לקח או נתן נספר שם
-  const allocFlex = r2(rows.filter(r => !r.locked).reduce((s, r) => s + r.alloc, 0));
-  if (A > 0 && V >= A) invest = V - allocFlex; else if (A > 0) gap = Math.max(0, allocFlex - V);
-  invest = r2(Math.max(0, invest)); gap = r2(gap);
+  pot = r2(pot);
+  const buffer = r2(pot - rows.reduce((s, r) => s + (r.alloc - r.fixedPart), 0));
+  // חסר אמיתי רק כשהתחומים כבר בצמצום המקסימלי. פערי עיגול קטנים לא נחשבים חסר.
+  const atFloor = A > 0 && V < A * (1 - band);
+  const invest = r2(Math.max(0, V - pot)), gap = atFloor ? r2(Math.max(0, pot - V)) : 0;
+  // מפל הקיזוז: חריגה נספגת קודם במרווח, אחר כך במה שלא הוצא בתחומים אחרים (עד הרצפה שלהם), ורק בסוף בהשקעות
   const unsorted = r2(sp.none || 0);
   const over = rows.filter(r => r.over > 0).sort((a, b) => b.over - a.over);
   const overSum = r2(over.reduce((s, r) => s + r.over, 0) + unsorted);
-  const liveInvest = r2(invest - gap - overSum);
-  const spentFlex = r2(rows.filter(r => !r.locked).reduce((s, r) => s + r.spent, 0));
+  const fromBuffer = r2(Math.min(buffer, overSum));
+  let rest = r2(overSum - fromBuffer);
+  const donors = rows.filter(r => !r.over && r.alloc - r.fixedPart > 0).map(r => ({ r, room: Math.max(0, Math.min(r.alloc - r.spent, r.alloc - r.minAlloc)) })).filter(d => d.room > 0);
+  const roomSum = donors.reduce((s, d) => s + d.room, 0);
+  const take = Math.min(rest, roomSum);
+  if (take > 0) {
+    let given = 0;
+    donors.sort((a, b) => b.room - a.room).forEach((d, i) => {
+      const t = i === donors.length - 1 ? Math.min(d.room, Math.round(take - given)) : Math.min(d.room, Math.round(take * d.room / roomSum));
+      d.r.trim = t; given += t;
+    });
+    if (given < take && donors.length) { const d = donors[0]; const extra = Math.min(d.room - d.r.trim, Math.round(take - given)); d.r.trim += extra; given += extra; }
+    rest = r2(rest - given);
+  }
+  for (const r of rows) { r.eff = r2(r.alloc - r.trim); r.left = r2(r.eff - r.spent); }
+  const fromInvest = r2(Math.max(0, rest));
+  const trims = rows.filter(r => r.trim > 0).sort((a, b) => b.trim - a.trim).map(r => ({ k: r.k, name: r.name, amt: r.trim }));
+  const fromOthers = r2(trims.reduce((s, t) => s + t.amt, 0));
+  const bufferLeft = r2(buffer - fromBuffer);
+  const liveInvest = r2(invest - gap - fromInvest);
+  const flexRows = rows.filter(r => r.alloc - r.fixedPart > 0 || !r.locked);
+  const allocFlex = r2(flexRows.reduce((s, r) => s + r.alloc, 0) + buffer);
+  const spentFlex = r2(flexRows.reduce((s, r) => s + r.spent, 0));
+  const left = r2(flexRows.reduce((s, r) => s + Math.max(0, r.eff - r.spent), 0) + bufferLeft);
   const day = Number(now.slice(8, 10)), daysLeft = dim(m) - day + 1;
-  const left = r2(allocFlex - spentFlex);
   const state = gap > 0 ? 'short' : k < 0.995 ? 'tight' : k > 1.005 ? 'roomy' : 'normal';
   return {
     m, source, income: I, got, expected, fixed: F, anchors: A, k: Math.round(k * 1000) / 1000, pct: Math.round((k - 1) * 100),
-    band, floor, invest, gap, rows, over, unsorted, overSum, liveInvest, allocFlex, spentFlex, left,
-    perDay: left > 0 ? Math.floor(left / daysLeft) : 0, daysLeft, state,
+    band, floor, invest, gap, rows, over, unsorted, overSum, buffer, fromBuffer, bufferLeft, trims, fromOthers, fromInvest,
+    liveInvest, allocFlex, spentFlex, left, perDay: left > 0 ? Math.floor(left / daysLeft) : 0, daysLeft, state,
     spentAll: monthTotal(txs, m)
   };
 }
@@ -581,7 +613,8 @@ const kOk = v => /^[a-z][a-z0-9_]{0,23}$/.test(String(v || ''));
 export function cleanSettings(raw) {
   const d = defaultSettings(), s = Object.assign({}, d, raw || {});
   s.mode = MODES.some(m => m.k === s.mode) ? s.mode : 'bridge';
-  s.cats = (Array.isArray(s.cats) ? s.cats : d.cats).filter(c => c && kOk(c.k)).slice(0, 40).map(c => ({ k: c.k, name: str(c.name, 40) || c.k, icon: ICONS.has(c.icon) ? c.icon : 'dot', cap: num(c.cap, 0, 0, 1e6), period: c.period === 'week' ? 'week' : undefined, hidden: !!c.hidden, locked: typeof c.locked === 'boolean' ? c.locked : LOCKED_DEFAULT.has(c.k) }));
+  s.cats = (Array.isArray(s.cats) ? s.cats : d.cats).filter(c => c && kOk(c.k)).slice(0, 40).map(c => ({ k: c.k, name: str(c.name, 40) || c.k, icon: ICONS.has(c.icon) ? c.icon : 'dot', cap: num(c.cap, 0, 0, 1e6), period: c.period === 'week' ? 'week' : undefined, hidden: !!c.hidden, locked: typeof c.locked === 'boolean' && !(c.k === 'lotto' && !(raw && raw.lockV >= 2)) ? c.locked : LOCKED_DEFAULT.has(c.k) }));
+  s.lockV = 2; // לוטו הוא בחירה ולא חובה: גרסה 2 מבטלת את הנעילה הישנה שלו פעם אחת
   if (!s.cats.length) s.cats = d.cats;
   const catK = new Set(s.cats.map(c => c.k));
   s.rules = (Array.isArray(s.rules) ? s.rules : []).filter(r => r && r.match && catK.has(r.cat)).slice(0, 2000).map(r => ({ match: str(normMerchant(r.match), 60), cat: r.cat, kind: KINDS[r.kind] ? r.kind : 'var' }));

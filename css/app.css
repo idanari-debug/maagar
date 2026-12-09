@@ -210,3 +210,5 @@ img,svg{-webkit-user-drag:none;user-drag:none}
 .q{display:flex;flex-direction:column;gap:8px}
 .q .hd2{display:flex;gap:10px;align-items:center}
 .part{margin:6px 0 0;font-size:13px;font-weight:800;color:var(--water)}
+.wf-step.buf{background:#EAF6F8;border:1px dashed #9CCFD9}.wf-step.buf.empty{background:var(--warn-bg);border-color:#E8C9A8}
+.wf-step .of{font-size:12px;font-weight:600;color:var(--mute)}

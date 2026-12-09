@@ -188,7 +188,7 @@ function vHome() {
      <p class="v num ${left < 0 ? 'neg' : ''}">${fmt(Math.abs(left))} ₪</p>
      <div class="bar ${left < 0 ? 'over' : ''}" style="background:#24474C"><i style="width:${pct.toFixed(1)}%"></i></div>
      <p class="n">הוצאת ${fmt(pl.spentFlex)} מתוך ${fmt(pl.allocFlex)} לתחומים${pl.perDay ? ' · ' + fmt(pl.perDay) + ' ₪ ליום' : ''} · עוד ${pl.daysLeft} ימים</p>
-     <p class="n" style="color:${projected > pl.allocFlex ? '#F4C58F' : '#9FD9B4'}">בקצב של היום תסיים ב־${fmt(projected)} ₪${projected > pl.allocFlex ? ', כלומר ' + fmt(projected - pl.allocFlex) + ' מעל, ' + (pl.invest > 0 ? 'וזה ירד מההשקעות' : 'וזה יחסר בסוף החודש') : ', בתוך התחומים'}</p>
+     <p class="n" style="color:${projected > pl.allocFlex ? '#F4C58F' : '#9FD9B4'}">בקצב של היום תסיים ב־${fmt(projected)} ₪${projected > pl.allocFlex ? ', כלומר ' + fmt(projected - pl.allocFlex) + ' מעל. המרווח והתחומים יספגו קודם, ' + (pl.invest > 0 ? 'ורק אחריהם ההשקעות' : 'ואחריהם יחסר') : ', בתוך התחומים'}</p>
      <button class="lnk" data-a="explainHero">איך זה מחושב?</button></div>`;
 
   // 2. המפל: מה נכנס, ולאן זה זורם. משתנה עם כל הוצאה.
@@ -196,20 +196,23 @@ function vHome() {
   const incSub = pl.source === 'budget'
     ? 'עוד לא נרשמה הכנסה החודש, אז החלוקה לפי ' + (s.plan && s.plan.budget ? 'התקציב לחודש בלי הכנסה' : 'סכום העוגנים')
     : [incList.slice(0, 3).map(i => i.from + ' ' + fmt(i.amount)).join(' · '), pl.expected ? 'צפוי עוד ' + fmt(pl.expected) : ''].filter(Boolean).join(' · ');
-  const lockedNames = pl.rows.filter(r => r.locked && r.anchor > 0).map(r => r.name).slice(0, 3).join(', ');
+  const lockedNames = pl.rows.filter(r => r.fixedPart > 0).map(r => r.locked ? r.name : r.name + ' (המנויים)').slice(0, 3).join(', ');
   const flexSub = M.STATE_NAME[pl.state] + (pl.pct ? ' · ' + Math.abs(pl.pct) + '% ' + (pl.pct > 0 ? 'מעל' : 'מתחת ל') + 'עוגנים' : ' · בדיוק לפי העוגנים');
   const inv = pl.liveInvest;
   let invSub, invCls = '';
-  if (pl.source === 'budget') { invSub = 'יעד ייקבע כשתירשם הכנסה'; }
-  else if (inv < 0) { invCls = 'warn'; invSub = (pl.gap ? 'ההכנסה לא מכסה גם אחרי צמצום' : 'החריגות עברו את מה שהיה להשקעות') + ' · זה יגיע מהכרית'; }
-  else if (pl.overSum > 0) { const o = pl.over[0]; invSub = 'היעד היה ' + fmt(pl.invest) + ' · ירד ' + fmt(pl.overSum) + (o ? ' בגלל ' + o.name : ' בגלל הוצאות לא מסווגות'); }
-  else invSub = pl.invest ? 'היעד של החודש' : 'החודש הכל הולך לתחומים';
+  if (pl.source === 'budget') invSub = 'יעד ייקבע כשתירשם הכנסה';
+  else if (inv < 0) { invCls = 'warn'; invSub = (pl.gap ? 'ההכנסה לא מכסה גם אחרי צמצום' : 'החריגות גדולות מכל המקום הפנוי') + ' · זה יגיע מהכרית'; }
+  else if (pl.fromInvest > 0) { invCls = 'warn'; invSub = 'היעד היה ' + fmt(pl.invest) + ' · ירדו ' + fmt(pl.fromInvest) + ' אחרי שהמרווח והתחומים נגמרו'; }
+  else invSub = pl.invest ? 'היעד של החודש · מוגן' : 'החודש הכל הולך לתחומים';
   const step = (cls, title, sub, val) => `<div class="wf-step ${cls}"><div><p class="t">${esc(title)}</p><p class="s">${esc(sub)}</p></div><b class="num">${val}</b></div>`;
+  const domSub = flexSub + (pl.trims.length ? ' · קוזז מ: ' + pl.trims.slice(0, 3).map(t => t.name + ' ' + fmt(t.amt)).join(', ') : '');
+  const bufSub = !pl.fromBuffer ? 'סופג חריגות קטנות · מה שלא ינוצל עובר להשקעות' : pl.bufferLeft ? 'ספג ' + fmt(pl.fromBuffer) + ' בחריגות · נשארו ' + fmt(pl.bufferLeft) + ', ויעברו להשקעות בסוף החודש' : 'ספג ' + fmt(pl.fromBuffer) + ' בחריגות · נוצל עד הסוף, חריגות נוספות יקוזזו מהתחומים';
   const water = `<div class="card wf"><div class="wf-in"><div><p class="stat-k">${pl.source === 'budget' ? 'התקציב של ' + esc(monthHe) : 'נכנס ב' + esc(monthHe)}</p><p class="wf-v num">${fmt(pl.income)} ₪</p></div><button class="chipbtn" data-a="newInc">+ הכנסה</button></div>
     <p class="sub" style="margin:2px 0 10px">${esc(incSub)}</p>
     <div class="wf-steps">
     ${step('', 'קבועים', (lockedNames || 'אין תחומים קבועים') + ' · לא זזים', fmt(pl.fixed))}
-    ${step('mid', 'התחומים', flexSub, fmt(pl.allocFlex))}
+    ${step('mid', 'התחומים', domSub, fmt(pl.allocFlex - pl.buffer))}
+    ${pl.buffer ? step('buf' + (pl.bufferLeft ? '' : ' empty'), 'מרווח לחריגות', bufSub, fmt(pl.bufferLeft) + '<span class="of"> / ' + fmt(pl.buffer) + '</span>') : ''}
     ${step('inv ' + invCls, inv < 0 ? 'מהכרית' : 'להשקעות', invSub, fmt(Math.abs(inv)))}
     </div></div>`;
 
@@ -223,7 +226,7 @@ function vHome() {
   cats.sort((a, b) => rank(b) - rank(a));
   const wv = M.weekVisits(sA, txs);
   const shown = ui.allCats ? cats : cats.slice(0, 5);
-  const rows = shown.map(({ c, p }) => catRow(c, p, c.k === 'eat' ? wv : null)).join('');
+  const rows = shown.map(({ c, p }) => catRow(c, p, c.k === 'eat' ? wv : null, pl.rows.find(r => r.k === c.k), pl)).join('');
   const review = M.inMonth(txs, m).filter(t => !t.cat || t.guess).length;
   const reviewH = review ? `<button class="alert" data-a="goReview" style="all:unset;cursor:pointer;display:flex;gap:10px;background:var(--warn-bg);color:var(--warn-ink);border-radius:14px;padding:10px 12px;font-size:13px">${ic('alert', 18)}<span><b style="display:block;font-size:14px">${review} תנועות לבדיקת תחום</b>האפליקציה ניחשה. אישור בלחיצה, והיא זוכרת לפעם הבאה</span></button>` : '';
 
@@ -256,18 +259,22 @@ function homeCards(s, txs, now, pl) {
   return out.join('');
 }
 
-function catRow(c, p, wv) {
-  const cls = p.status === 'over' ? 'over' : p.status === 'warn' ? 'warn' : '';
-  const tlc = p.status === 'over' ? 'bad' : p.status === 'warn' ? 'warn' : '';
+function catRow(c, p, wv, row, pl) {
+  // חריגה שהמפל ספג (מרווח או תחומים אחרים) מסומנת בכתום, לא באדום: ההשקעות לא נפגעו
+  const absorbed = row && row.over > 0 && pl && pl.fromInvest === 0;
+  const cls = p.status === 'over' ? (absorbed ? 'warn' : 'over') : p.status === 'warn' ? 'warn' : '';
+  const tlc = p.status === 'over' ? (absorbed ? 'warn' : 'bad') : p.status === 'warn' ? 'warn' : '';
   const rest = M.r2(p.cap - p.spent);
   let note = p.cap ? 'הוצאת ' + fmt(p.spent) + ' מתוך ' + fmt(p.cap) : 'הוצאת ' + fmt(p.spent) + ', אין תקרה לתחום';
   if (c.locked) note = 'קבוע · ' + note;
   else if (c.anchor != null && Math.abs(c.anchor - p.cap) >= 10) note += ' · העוגן ' + fmt(c.anchor);
+  if (absorbed) note += ' · החריגה קוזזה, ההשקעות לא נפגעו';
+  if (row && row.trim > 0) note += ' · ' + fmt(row.trim) + ' הועברו לכיסוי חריגה';
   if (wv) note += ' · ' + (wv.visits === 0 ? 'אין עוד ביקורים בתקרה של השבוע' : (wv.visits === 1 ? 'ביקור אחד' : wv.visits + ' ביקורים') + ' נשארו השבוע');
   else if (p.status === 'warn') note += ' · בקצב הזה תגיע ל־' + fmt(p.projected);
-  const mcls = p.status === 'over' ? 'bad' : (p.status === 'warn' || (wv && wv.visits <= 1)) ? 'warn' : '';
+  const mcls = p.status === 'over' ? (absorbed ? 'warn' : 'bad') : (p.status === 'warn' || (wv && wv.visits <= 1)) ? 'warn' : '';
   const right = !p.cap ? fmt(p.spent) + ' ₪' : rest >= 0 ? 'נשארו ' + fmt(rest) : 'חריגה ' + fmt(-rest);
-  return `<button class="li" data-a="catTx" data-k="${esc(c.k)}"><span class="tl ${tlc}">${ic(c.icon)}</span><span class="grow"><span class="t"><span>${esc(c.name)}</span><span class="num" style="color:${rest < 0 && p.cap ? 'var(--bad)' : 'inherit'}">${right}</span></span>
+  return `<button class="li" data-a="catTx" data-k="${esc(c.k)}"><span class="tl ${tlc}">${ic(c.icon)}</span><span class="grow"><span class="t"><span>${esc(c.name)}</span><span class="num" style="color:${rest < 0 && p.cap ? (absorbed ? 'var(--warn-ink)' : 'var(--bad)') : 'inherit'}">${right}</span></span>
     <span class="bar ${cls}" style="display:block"><i style="width:${Math.min(100, p.cap ? p.spent / p.cap * 100 : 0).toFixed(1)}%"></i></span><p class="m ${mcls}">${esc(note)}</p></span></button>`;
 }
 
@@ -431,7 +438,7 @@ function vSheet() {
   if (sh.type === 'budget') {
     const pl = M.planOf(s), b = Math.round(pl.band * 100);
     return sheet('עוגנים ותחומים', `<form data-form="budget" style="display:flex;flex-direction:column;gap:8px">
-    <p class="hint">העוגן הוא החודש הרגיל של כל תחום. האפליקציה מזיזה ממנו את כל התחומים יחד לפי ההכנסה. תחום שמסומן קבוע לא זז בכלל.</p>
+    <p class="hint">העוגן הוא החודש הרגיל של כל תחום. האפליקציה מזיזה ממנו את כל התחומים יחד לפי ההכנסה. תחום שמסומן קבוע לא זז בכלל. בתחום גמיש, המנויים הפעילים שרשומים בו נשארים קבועים לבד.</p>
     <button class="btn full" type="button" data-a="suggest">${DROP(12, 16)} הצעה לפי ממוצע חודשיים</button>
     ${ui.sheet.sug ? `<div class="card" style="display:flex;flex-direction:column;gap:6px"><p class="h3">ההצעה, לפי ממוצע של החודשיים האחרונים</p>${ui.sheet.sug.filter(x => x.sug !== x.cur).map(x => `<div class="score-part" style="align-items:flex-start"><span>${esc(x.name)}<br><span class="sub">${esc(x.why)}</span></span><span class="num" style="white-space:nowrap">${fmt(x.cur)} ← ${fmt(x.sug)}</span></div>`).join('') || '<p class="hint">העוגנים כבר תואמים להוצאות.</p>'}<p class="sub">סה״כ אחרי ההצעה: ${fmt(ui.sheet.sug.reduce((a, x) => a + x.sug, 0))} ₪ (היום ${fmt(M.totalBudget(s))} ₪)</p>${ui.sheet.sug.some(x => x.sug !== x.cur) ? '<button class="btn pri full" type="button" data-a="suggestApply">להכניס את ההצעה לטופס</button><p class="sub">שום דבר לא נשמר עד שלוחצים על שמירה למטה.</p>' : ''}</div>` : ''}
     ${s.cats.map((c, i) => `<div class="card" style="display:flex;gap:8px;align-items:center;padding:8px 10px"><span class="tl sm">${ic(c.icon, 16)}</span><input class="inp" style="height:40px;flex:1;min-width:0" name="n${i}" value="${esc(c.name)}" aria-label="שם התחום"><input class="inp num" style="height:40px;width:84px" name="c${i}" inputmode="numeric" value="${esc(c.cap || 0)}" aria-label="עוגן"><label class="lock"><input type="checkbox" name="l${i}" ${c.locked ? 'checked' : ''}> קבוע</label></div>`).join('')}
@@ -521,7 +528,7 @@ function vSheet() {
       ${step(2, c.uncat === 0, 'סיווג', c.uncat ? `<button class="btn full" data-a="closeReview">${c.uncat} תנועות מחכות לסיווג</button>` : '<p class="hint">הכל מסווג.</p>')}
       ${step(3, !!d.offOk, 'הוצאות מחוץ לכרטיס', `<p class="hint">היו הוצאות בביט, במזומן או בהעברה שלא נרשמו? ${offCard ? 'כבר רשומות ' + offCard + '.' : 'עוד לא נרשמה אף אחת.'}</p><div class="grid2"><button class="btn" data-a="closeGo" data-k="add">+ הוצאה</button><button class="btn" data-a="closeOff">${d.offOk ? '✓ אין עוד' : 'אין עוד'}</button></div>`)}
       ${step(4, lo.inc > 0, 'הכנסות', `<p class="hint">${lo.inc ? 'נרשמו ' + fmt(lo.inc) + ' ₪ ב' + esc(mHe) + '. נכנסה הכנסה שלא רשמת?' : 'לא נרשמה הכנסה ב' + esc(mHe) + '. אם הייתה, כדאי לרשום אותה עם התאריך שלה.'}</p><button class="btn full" data-a="closeGo" data-k="inc">+ הכנסה</button>`)}
-      ${step(5, true, 'המספרים', `<div class="score-part"><span>נכנס</span><span class="num">${fmt(lo.inc)} ₪</span></div><div class="score-part"><span>יצא</span><span class="num">${fmt(lo.out)} ₪</span></div><div class="score-part" style="font-weight:700"><span>${lo.left >= 0 ? 'נשאר' : 'חסר'}</span><span class="num">${fmt(Math.abs(lo.left))} ₪</span></div>${pl.source === 'income' ? `<p class="hint">היעד להשקעות היה ${fmt(pl.invest)} ₪.${pl.overSum ? ' חריגות הורידו ממנו ' + fmt(pl.overSum) + ' ₪.' : ''}</p>` : ''}${rows}${c.lotto ? `<p class="hint">לוטו: ${c.lotto} ${c.lotto > 1 ? 'טפסים. הכלל: טופס אחד בחודש.' : 'טופס, ' + fmt(c.lottoAmt) + ' ₪.'}</p>` : ''}`)}
+      ${step(5, true, 'המספרים', `<div class="score-part"><span>נכנס</span><span class="num">${fmt(lo.inc)} ₪</span></div><div class="score-part"><span>יצא</span><span class="num">${fmt(lo.out)} ₪</span></div><div class="score-part" style="font-weight:700"><span>${lo.left >= 0 ? 'נשאר' : 'חסר'}</span><span class="num">${fmt(Math.abs(lo.left))} ₪</span></div>${pl.source === 'income' ? `<p class="hint">היעד להשקעות היה ${fmt(pl.invest)} ₪.${pl.fromInvest ? ' חריגות שלא נספגו הורידו ממנו ' + fmt(pl.fromInvest) + ' ₪.' : pl.overSum ? ' החריגות קוזזו בתוך החודש, והיעד לא נפגע.' : ''}</p>` : ''}${rows}${c.lotto ? `<p class="hint">לוטו: ${c.lotto} ${c.lotto > 1 ? 'טפסים. הכלל: טופס אחד בחודש.' : 'טופס, ' + fmt(c.lottoAmt) + ' ₪.'}</p>` : ''}`)}
       ${comAl.length ? step(6, false, 'הקבועים', `<p class="hint">${comAl.length} ${comAl.length === 1 ? 'התרעה' : 'התרעות'} על חיובים קבועים: ${esc(comAl.slice(0, 2).map(a => a.title).join(', '))}.</p><button class="btn full" data-a="closeGo" data-k="fixed">לבדוק</button>`) : ''}
       <form data-form="close" style="display:flex;flex-direction:column;gap:12px">
       ${step(comAl.length ? 7 : 6, false, 'כמה העברת להשקעות?', `<p class="hint">${lo.transfer ? 'לפי מה שנשאר, אפשר היה להעביר עד ' + fmt(lo.transfer) + ' ₪.' : 'החודש לא נשאר עודף להעביר.'} הסכום נכנס לציון ולמעקב.</p><input class="inp num" name="invested" inputmode="numeric" placeholder="${esc(lo.transfer || 0)}" value="${esc(dv('invested', ((s.closes || {})[m] || {}).invested ?? ''))}" aria-label="כמה הועבר להשקעות">`)}
@@ -654,15 +661,21 @@ function vSheet() {
       ${line('העוגנים של התחומים', fmt(pl.anchors) + ' ₪')}
       ${line('המצב', esc(M.STATE_NAME[pl.state]) + (pl.pct ? ' · ' + Math.abs(pl.pct) + '% ' + (pl.pct > 0 ? 'מעל' : 'מתחת') : ''))}
       ${line('הוקצה לתחומים', fmt(pl.allocFlex) + ' ₪')}
+      ${line('מתוכם מרווח לחריגות', fmt(pl.buffer) + ' ₪')}
       ${pl.gap ? line('חסר אחרי הצמצום', fmt(pl.gap) + ' ₪') : line('יעד להשקעות', fmt(pl.invest) + ' ₪')}
-      ${pl.overSum ? line('ירד בגלל חריגות עד עכשיו', fmt(pl.overSum) + ' ₪') : ''}
+      ${pl.overSum ? line('חריגות עד עכשיו', fmt(pl.overSum) + ' ₪') : ''}
+      ${pl.fromBuffer ? line('נספג במרווח', fmt(pl.fromBuffer) + ' ₪') : ''}
+      ${pl.fromOthers ? line('קוזז מתחומים עם מקום', fmt(pl.fromOthers) + ' ₪') : ''}
+      ${pl.fromInvest ? line('ירד מההשקעות', fmt(pl.fromInvest) + ' ₪') : ''}
       ${line(pl.liveInvest < 0 ? 'מהכרית' : 'להשקעות, נכון לעכשיו', fmt(Math.abs(pl.liveInvest)) + ' ₪')}</div>
     <div class="card" style="display:flex;flex-direction:column;gap:10px;line-height:1.6">
     <p style="margin:0"><b>הבסיס</b> הוא מה שנכנס החודש, ועוד הכנסה צפויה שסימנת כסגורה. חודש בלי הכנסה רשומה מתחלק לפי ${s.plan && s.plan.budget ? 'התקציב שקבעת לחודש כזה' : 'סכום העוגנים'}.</p>
     <p style="margin:0"><b>הקבועים</b> יורדים קודם ולא זזים לשום כיוון. אפשר לסמן תחום כקבוע בעוגנים ותחומים.</p>
     <p style="margin:0"><b>שאר התחומים</b> זזים יחד מהעוגן שלהם: בחודש חלש עד ${b}% למטה, בחודש מרווח עד ${b}% למעלה.</p>
     <p style="margin:0"><b>העודף</b> הולך קודם להשקעות, עד ${fmt(pl.floor)} ₪. רק מעליהם, חצי מהעודף מרחיב את התחומים.</p>
-    <p style="margin:0"><b>חריגה</b> בתחום, או הוצאה שלא סווגה, יורדת מיד מהסכום להשקעות. חיסכון בתחום אחר לא מכסה עליה עד סוף החודש, ואז נשאר מה שבאמת נשאר.</p></div>
+    <p style="margin:0"><b>המרווח</b> הוא 5% מהתחומים, בשורה נפרדת. מה שלא ינוצל עד סוף החודש עובר להשקעות.</p>
+    <p style="margin:0"><b>חריגה</b> בתחום נספגת קודם במרווח. אם הוא נגמר, היא מקוזזת ממה שעוד לא הוצא בתחומים אחרים, באופן יחסי ולא מתחת לרצפה שלהם. רק אם גם זה נגמר, היא יורדת מההשקעות.</p>
+    <p style="margin:0"><b>תחום קבוע</b> לא זז. בתחום גמיש עם מנויים, כמו השקעה בקריירה, רק המנויים קבועים והשאר זז.</p></div>
     <button class="btn full" data-a="budgetSheet">לשנות עוגנים וכללים</button>`);
   }
   if (sh.type === 'settings') return vSettings(s);
