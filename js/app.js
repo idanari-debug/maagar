@@ -142,7 +142,7 @@ function vMain() {
   const body = ui.tab === 'tx' ? vTx() : ui.tab === 'funds' ? vFunds() : ui.tab === 'runway' ? vRunway() : vHome();
   const tab = (k, label, icon) => `<button class="nv ${ui.tab === k ? 'on' : ''}" data-a="tab" data-k="${esc(k)}" ${ui.tab === k ? 'aria-current="page"' : ''}>${ic(icon, 22)}${label}</button>`;
   return `<div class="app"><main class="main" id="main">${store.S.warning ? '<div class="alert bad">' + esc(store.S.warning) + '</div>' : ''}${ui.inboxWarn ? '<div class="alert bad">' + esc(ui.inboxWarn) + '</div>' : ''}${body}</main>
-  <nav class="nav" aria-label="ניווט">${tab('home', 'החודש', 'wave')}${tab('tx', 'תנועות', 'list')}<button class="drop" data-a="add" aria-label="הוצאה חדשה">${DROP()}</button>${tab('funds', 'קופות', 'pool')}${tab('runway', 'הכסף שלי', 'trend')}</nav></div>`;
+  <nav class="nav" aria-label="ניווט">${tab('home', 'החודש', 'wave')}${tab('tx', 'תנועות', 'list')}<button class="drop" data-a="add" aria-label="הוצאה חדשה">${DROP()}</button>${tab('funds', 'קופות', 'pool')}${tab('runway', 'החיסכון', 'trend')}</nav></div>`;
 }
 
 function topBar(title, sub) {
@@ -161,79 +161,92 @@ function tankSvg(level) {
 }
 
 function vHome() {
-  const s = S(), txs = store.txs(), now = M.today(), m = M.ym(now);
-  const rw = M.runway(s, ui.sc);
-  const lbl = M.runwayLabel(rw);
-  const mode = M.MODES.find(x => x.k === s.mode) || M.MODES[0];
-  const total = M.totalBudget(s), spent = M.monthTotal(txs, m), left = M.r2(total - spent);
-  const sc = M.score(s, txs);
-  const day = Number(now.slice(8, 10)), daysLeft = M.dim(m) - day + 1;
+  const s = S(), txs = store.txs(), incs = store.incs(), now = M.today(), m = M.ym(now);
+  const pl = M.monthPlan(s, txs, incs, now), sA = M.withAlloc(s, pl);
+  const total = M.totalBudget(s);
+  const sc = M.score(s, txs, now, incs);
   const monthHe = M.monthName(m).split(' ')[0];
   let projected = 0;
-  for (const c of M.activeCats(s)) projected += c.k === 'fund' ? (M.spentByCat(txs, m).fund || 0) : M.pace(s, txs, c).projected;
+  for (const r of pl.rows) if (!r.locked) projected += r.k === 'fund' ? r.spent : M.pace(sA, txs, M.catOf(sA, r.k)).projected;
   projected = Math.round(projected);
   const hasBudget = total > 0;
+  const stateCls = pl.state === 'short' ? 'bad' : pl.state === 'tight' ? 'warn' : '';
 
-  // 1. המספר הראשי: כמה נשאר להוציא החודש
-  const hero = !hasBudget
-    ? `<div class="card" style="display:flex;flex-direction:column;gap:10px"><p class="h3">עוד אין תקציב</p>
-       <p class="hint">בלי תקציב אין ממה לחשב כמה נשאר. שתי דרכים מהירות: לייבא את חבילת הפתיחה, שיש בה את התקציב ואת בתי העסק שלך, או לבנות תקציב לפי מה שהוצאת בפועל.</p>
+  const head = `<div class="top"><div><p class="greet">${esc(greet() + (s.nick ? ', ' + s.nick : ''))}</p><h1 class="h1">${esc(monthHe)}</h1></div>
+  <div class="row2">${hasBudget ? `<button class="state ${stateCls}" data-a="explainHero">${esc(M.STATE_NAME[pl.state])}</button>` : ''}<button class="ib" data-a="settings" aria-label="הגדרות">${ic('gear', 18)}</button><button class="ib" data-a="lock" aria-label="נעילה">${ic('lock', 18)}</button></div></div>`;
+
+  if (!hasBudget) return head + `<div class="card" style="display:flex;flex-direction:column;gap:10px"><p class="h3">עוד אין תקציב</p>
+       <p class="hint">בלי עוגן לכל תחום אין ממה לחלק את ההכנסה. שתי דרכים מהירות: לייבא את חבילת הפתיחה, שיש בה את התקציב ואת בתי העסק שלך, או לבנות תקציב לפי מה שהוצאת בפועל.</p>
        <label class="btn pri full">${ic('upload', 18)} ייבוא חבילת הפתיחה<input type="file" id="importFile" style="display:none"></label>
        <button class="btn full" data-a="seed">טעינת חבילת הפתיחה בקוד</button>
-       <button class="btn full" data-a="budgetFromHistory">תקציב לפי ההוצאות שלי</button></div>`
-    : `<div class="card" style="background:var(--deep);color:#EEF3F2;border:0;border-radius:24px;padding:18px 18px 14px;display:flex;flex-direction:column;gap:6px">
-       <p class="stat-k" style="color:#9FC3C6;margin:0">${left >= 0 ? 'נשאר לך להוציא ב' + esc(monthHe) : 'חרגת מהתקציב של ' + esc(monthHe)}</p>
-       <p class="num" style="font-size:44px;font-weight:800;margin:0;line-height:1.1;color:${left >= 0 ? '#EEF3F2' : '#F49A8F'}">${fmt(Math.abs(left))} ₪</p>
-       <div class="bar ${left < 0 ? 'over' : ''}" style="background:#24474C"><i style="width:${Math.min(100, Math.max(0, spent / (total || 1) * 100)).toFixed(1)}%"></i></div>
-       <p style="margin:2px 0 0;font-size:13px;color:#C9DCDD">הוצאת ${fmt(spent)} מתוך תקציב של ${fmt(total)} ₪ · עוד ${daysLeft} ימים</p>
-       ${left > 0 ? `<p style="margin:0;font-size:13px;color:#C9DCDD">זה בערך ${fmt(left / daysLeft)} ₪ ליום עד סוף החודש</p>` : ''}
-       <p style="margin:4px 0 0;font-size:13px;color:${projected > total ? '#F4C58F' : '#9FD9B4'}">${projected > total ? 'בקצב של היום תסיים את החודש ב־' + fmt(projected) + ' ₪, כלומר ' + fmt(projected - total) + ' מעל התקציב' : 'בקצב של היום תסיים את החודש ב־' + fmt(projected) + ' ₪, בתוך התקציב'}</p>
-       <button class="lnk" data-a="explainHero" style="align-self:flex-start;color:#9FC3C6;padding:0;margin-top:2px">איך זה מחושב?</button></div>`;
+       <button class="btn full" data-a="budgetFromHistory">תקציב לפי ההוצאות שלי</button></div>`;
 
-  // 2. התרעות
-  const al = M.alerts(s, txs).filter(a => !ui.dismissed.has(m + a.k) && !String(a.k).startsWith('over:'));
+  // 1. כמה נשאר להוציא בתחומים
+  const left = pl.left, pct = pl.allocFlex ? Math.min(100, Math.max(0, pl.spentFlex / pl.allocFlex * 100)) : 0;
+  const hero = `<div class="hero">
+     <p class="k">${left >= 0 ? 'נשאר לך להוציא ב' + esc(monthHe) : 'חרגת מהתחומים של ' + esc(monthHe)}</p>
+     <p class="v num ${left < 0 ? 'neg' : ''}">${fmt(Math.abs(left))} ₪</p>
+     <div class="bar ${left < 0 ? 'over' : ''}" style="background:#24474C"><i style="width:${pct.toFixed(1)}%"></i></div>
+     <p class="n">הוצאת ${fmt(pl.spentFlex)} מתוך ${fmt(pl.allocFlex)} לתחומים${pl.perDay ? ' · ' + fmt(pl.perDay) + ' ₪ ליום' : ''} · עוד ${pl.daysLeft} ימים</p>
+     <p class="n" style="color:${projected > pl.allocFlex ? '#F4C58F' : '#9FD9B4'}">בקצב של היום תסיים ב־${fmt(projected)} ₪${projected > pl.allocFlex ? ', כלומר ' + fmt(projected - pl.allocFlex) + ' מעל, ' + (pl.invest > 0 ? 'וזה ירד מההשקעות' : 'וזה יחסר בסוף החודש') : ', בתוך התחומים'}</p>
+     <button class="lnk" data-a="explainHero">איך זה מחושב?</button></div>`;
+
+  // 2. המפל: מה נכנס, ולאן זה זורם. משתנה עם כל הוצאה.
+  const incList = M.incIn(incs, m).sort((a, b) => b.amount - a.amount);
+  const incSub = pl.source === 'budget'
+    ? 'עוד לא נרשמה הכנסה החודש, אז החלוקה לפי ' + (s.plan && s.plan.budget ? 'התקציב לחודש בלי הכנסה' : 'סכום העוגנים')
+    : [incList.slice(0, 3).map(i => i.from + ' ' + fmt(i.amount)).join(' · '), pl.expected ? 'צפוי עוד ' + fmt(pl.expected) : ''].filter(Boolean).join(' · ');
+  const lockedNames = pl.rows.filter(r => r.locked && r.anchor > 0).map(r => r.name).slice(0, 3).join(', ');
+  const flexSub = M.STATE_NAME[pl.state] + (pl.pct ? ' · ' + Math.abs(pl.pct) + '% ' + (pl.pct > 0 ? 'מעל' : 'מתחת ל') + 'עוגנים' : ' · בדיוק לפי העוגנים');
+  const inv = pl.liveInvest;
+  let invSub, invCls = '';
+  if (pl.source === 'budget') { invSub = 'יעד ייקבע כשתירשם הכנסה'; }
+  else if (inv < 0) { invCls = 'warn'; invSub = (pl.gap ? 'ההכנסה לא מכסה גם אחרי צמצום' : 'החריגות עברו את מה שהיה להשקעות') + ' · זה יגיע מהכרית'; }
+  else if (pl.overSum > 0) { const o = pl.over[0]; invSub = 'היעד היה ' + fmt(pl.invest) + ' · ירד ' + fmt(pl.overSum) + (o ? ' בגלל ' + o.name : ' בגלל הוצאות לא מסווגות'); }
+  else invSub = pl.invest ? 'היעד של החודש' : 'החודש הכל הולך לתחומים';
+  const step = (cls, title, sub, val) => `<div class="wf-step ${cls}"><div><p class="t">${esc(title)}</p><p class="s">${esc(sub)}</p></div><b class="num">${val}</b></div>`;
+  const water = `<div class="card wf"><div class="wf-in"><div><p class="stat-k">${pl.source === 'budget' ? 'התקציב של ' + esc(monthHe) : 'נכנס ב' + esc(monthHe)}</p><p class="wf-v num">${fmt(pl.income)} ₪</p></div><button class="chipbtn" data-a="newInc">+ הכנסה</button></div>
+    <p class="sub" style="margin:2px 0 10px">${esc(incSub)}</p>
+    <div class="wf-steps">
+    ${step('', 'קבועים', (lockedNames || 'אין תחומים קבועים') + ' · לא זזים', fmt(pl.fixed))}
+    ${step('mid', 'התחומים', flexSub, fmt(pl.allocFlex))}
+    ${step('inv ' + invCls, inv < 0 ? 'מהכרית' : 'להשקעות', invSub, fmt(Math.abs(inv)))}
+    </div></div>`;
+
+  // 3. התרעות
+  const al = M.alerts(sA, txs).filter(a => !ui.dismissed.has(m + a.k) && !String(a.k).startsWith('over:'));
   const alertsH = al.slice(0, 3).map(a => `<div class="alert ${a.lvl === 'bad' ? 'bad' : ''}" role="status">${ic('alert', 18)}<div><b>${esc(a.title)}</b>${esc(a.text)}</div>${a.cid ? `<button class="x" data-a="priceUpd" data-id="${esc(a.cid)}" data-v="${esc(a.amount)}">עדכון</button>` : ''}<button class="x" data-a="dismiss" data-k="${esc(a.k)}" aria-label="הבנתי">הבנתי</button></div>`).join('');
 
-  // 3. לאן הולך הכסף, לפי תחום
-  const cats = M.activeCats(s).filter(c => c.cap > 0 || (M.spentByCat(txs, m)[c.k] || 0) > 0).map(c => ({ c, p: M.pace(s, txs, c) }));
-  const rank = x => (x.p.status === 'over' ? 3 : x.p.status === 'warn' ? 2 : 0) + x.p.ratio;
+  // 4. התחומים, מול מה שהוקצה להם החודש
+  const cats = M.activeCats(sA).filter(c => c.cap > 0 || (M.spentByCat(txs, m)[c.k] || 0) > 0).map(c => ({ c, p: M.pace(sA, txs, c) }));
+  const rank = x => (x.p.status === 'over' ? 3 : x.p.status === 'warn' ? 2 : 0) + x.p.ratio - (x.c.locked ? 0.5 : 0);
   cats.sort((a, b) => rank(b) - rank(a));
-  const wv = M.weekVisits(s, txs);
+  const wv = M.weekVisits(sA, txs);
   const shown = ui.allCats ? cats : cats.slice(0, 5);
   const rows = shown.map(({ c, p }) => catRow(c, p, c.k === 'eat' ? wv : null)).join('');
   const review = M.inMonth(txs, m).filter(t => !t.cat || t.guess).length;
   const reviewH = review ? `<button class="alert" data-a="goReview" style="all:unset;cursor:pointer;display:flex;gap:10px;background:var(--warn-bg);color:var(--warn-ink);border-radius:14px;padding:10px 12px;font-size:13px">${ic('alert', 18)}<span><b style="display:block;font-size:14px">${review} תנועות לבדיקת תחום</b>האפליקציה ניחשה. אישור בלחיצה, והיא זוכרת לפעם הבאה</span></button>` : '';
 
-  // 4. כמה זמן הכסף מספיק
-  const lvl = rw ? (rw.months === Infinity ? 1 : rw.months == null ? 1 : rw.months / 12) : 0.5;
-  const tank = `<div class="tank" data-a="tab" data-k="runway" style="cursor:pointer">${tankSvg(lvl)}
-    <button class="pill" data-a="mode">מצב: ${esc(mode.name)}</button>
-    ${rw && hasBudget ? `<div class="lvl"><p class="k">הכסף שלך מספיק ל־</p><p class="v">${lbl === 'יציב' ? 'לא נגמר' : esc(lbl) + '<span class="u"> חודשים</span>'}</p></div>
-    <span class="red" style="top:124px">קו אדום · ${s.redLine} חודשים</span>
-    <div class="foot"><span>${rw.landing ? 'בקצב התקציב, נגמר בערך ב' + M.monthName(rw.landing) : 'בתרחיש הזה הכסף לא נגמר'}</span><span class="chip">${ui.sc === 'none' ? 'בלי הכנסה' : ui.sc === 'target' ? 'עם הכנסת יעד' : 'עם הכנסה חלקית'}</span></div>`
-    : `<div class="lvl"><p class="k">כמה זמן הכסף מספיק</p><p class="v" style="font-size:24px">${hasBudget ? 'עוד לא נמדד' : 'צריך תקציב'}</p></div><div class="empty"><span style="font-size:13px">${hasBudget ? 'מזינים שווי תיק וכרית בעו״ש, ומקבלים כמה חודשים זה מחזיק' : 'אחרי שיהיה תקציב, כאן יופיע כמה חודשים הכסף מחזיק'}</span>${hasBudget ? '<button class="btn-w" data-a="savings">הזנה</button>' : ''}</div>`}
-  </div>`;
-
-  const tip = M.insights(s, txs)[0];
-  const welcome = !store.settings() && hasBudget ? '' : '';
-  return topBar('החודש', greet() + (s.nick ? ', ' + s.nick : ''))
-    + hero + homeCards(s, txs, now) + alertsH + reviewH
-    + `<div class="sec"><h2 class="h2">לאן הולך הכסף ב${esc(monthHe)}</h2>${cats.length > 5 ? `<button class="lnk" data-a="allCats">${ui.allCats ? 'פחות' : 'כל ה־' + cats.length + ' ›'}</button>` : ''}</div>`
+  const tip = M.insights(sA, txs, now, pl)[0];
+  return head + hero + water + homeCards(s, txs, now, pl) + alertsH + reviewH
+    + `<div class="sec"><h2 class="h2">התחומים החודש</h2>${cats.length > 5 ? `<button class="lnk" data-a="allCats">${ui.allCats ? 'פחות' : 'כל ה־' + cats.length + ' ›'}</button>` : ''}</div>`
     + (rows ? `<div class="list">${rows}</div>` : `<div class="card empty-st">עוד אין הוצאות החודש. הוצאה שתוסיף, תשלום באפל פיי או דוח שתייבא יופיעו כאן.</div>`)
-    + `<div class="sec"><h2 class="h2">כמה זמן הכסף מספיק</h2><button class="lnk" data-a="tab" data-k="runway">פירוט ›</button></div>` + tank
     + `<div class="stats"><button class="card" data-a="advisor" style="all:unset;cursor:pointer;flex:1;background:var(--surf);border:1px solid var(--line);border-radius:18px;padding:12px 14px"><p class="stat-k">ציון כלכלי</p><p class="stat-v num">${sc.total}</p><p class="stat-n" style="color:${sc.total >= 70 ? 'var(--ok)' : sc.total >= 50 ? 'var(--warn-ink)' : 'var(--bad)'}">${sc.total >= 80 ? 'מצוין' : sc.total >= 70 ? 'טוב' : sc.total >= 50 ? 'צריך תשומת לב' : 'דורש טיפול'} · ממה הוא בנוי ›</p></button></div>`
     + `<button class="advisor" data-a="advisor"><span class="tl">${DROP(16, 20)}</span><span style="flex:1;min-width:0"><p class="k">היועץ</p><p class="v">${esc(tip)}</p></span><span style="color:#9FC3C6">${ic('chev', 18)}</span></button>`;
 }
 
 // כרטיסים שמופיעים רק כשיש להם זמן: משכורת, סיכום שבוע, סגירת חודש, והפוקוס של החודש
-function homeCards(s, txs, now) {
+function homeCards(s, txs, now, pl) {
   if (!store.settings()) return '';
   const out = [];
   const m = M.ym(now), prev = M.addMonths(m, -1), day = Number(now.slice(8, 10));
   const card = (a, icon, cls, title, text) => `<button class="alert ${cls}" data-a="${a}" style="all:unset;cursor:pointer;display:flex;gap:10px;align-items:flex-start;border-radius:14px;padding:10px 12px;font-size:13px;line-height:1.45;${cls === 'deep' ? 'background:var(--deep);color:#EEF3F2' : 'background:var(--warn-bg);color:var(--warn-ink)'}">${ic(icon, 18)}<span style="flex:1"><b style="display:block;font-size:14px">${esc(title)}</b>${esc(text)}</span>${ic('chev', 16)}</button>`;
   const hasPrev = M.inMonth(txs, prev).length > 0;
   if (day <= 10 && hasPrev && !(s.closes || {})[prev]) out.push(card('closeMonth', 'check', 'deep', 'סגירת ' + M.monthName(prev).split(' ')[0], 'חמש דקות: לייבא את הדוח, לסווג, לראות את המספרים, לעדכן חיסכון ולבחור מטרה אחת לחודש.'));
-  if (M.funding(s).has && (day >= 20 || day <= 2)) { const w = M.withdrawPlan(s, txs, now); if (!w.doneThisMonth || day <= 2) out.push(card('withdraw', 'inc', w.need ? '' : 'deep', w.need ? 'כמה למשוך החודש: ' + fmt(w.need) + ' ₪' : 'החודש לא צריך למשוך', w.need ? 'זה מה שצריך כדי לכסות את החיוב ב־2 לחודש, אחרי מה שכבר יש בכרית מעל הרצפה.' : 'הכרית מכסה את החיוב הבא. כל חודש כזה משאיר את התיק לעבוד.')); }
+  // משיכה מהכרית רק כשבאמת חסר: ההכנסה לא מכסה גם אחרי הצמצום, או שהחריגות עברו את מה שהיה להשקעות
+  if (pl && pl.source === 'income' && pl.liveInvest < 0) out.push(card('withdraw', 'inc', '', 'החודש חסרים ' + fmt(-pl.liveInvest) + ' ₪', pl.gap ? 'ההכנסה לא מכסה גם אחרי צמצום מקסימלי בתחומים. זה הסכום מהכרית, ולא יותר.' : 'החריגות החודש עברו את מה שהיה מיועד להשקעות. זה הסכום שיחסר בסוף החודש.'));
+  // סוף החודש: כמה באמת נשאר, ואפשר להעביר להשקעות
+  if (pl && pl.source === 'income' && day >= M.dim(m) - 2) { const lo = M.monthLeftover(txs, store.incs(), m); if (lo.transfer > 0) out.push(card('closeMonthAny', 'trend', 'deep', 'אפשר להעביר להשקעות ' + fmt(lo.transfer) + ' ₪', 'נכנסו ' + fmt(lo.inc) + ' ₪ ויצאו ' + fmt(lo.out) + ' ₪. מה שנשאר מעבר לזה הוא כרית קטנה לחיובים מאוחרים.')); }
   const sp = M.salaryPlan(s, now);
   if (s.salary && s.salary.on && sp.due) out.push(card('salary', 'wave', '', 'יום המשכורת', 'הזמן להעביר לעצמך ' + fmt(sp.amount) + ' ₪ מהחיסכון לחשבון השוטף, ולסמן שהועבר.'));
   const wk = M.weekKey(now);
@@ -248,6 +261,8 @@ function catRow(c, p, wv) {
   const tlc = p.status === 'over' ? 'bad' : p.status === 'warn' ? 'warn' : '';
   const rest = M.r2(p.cap - p.spent);
   let note = p.cap ? 'הוצאת ' + fmt(p.spent) + ' מתוך ' + fmt(p.cap) : 'הוצאת ' + fmt(p.spent) + ', אין תקרה לתחום';
+  if (c.locked) note = 'קבוע · ' + note;
+  else if (c.anchor != null && Math.abs(c.anchor - p.cap) >= 10) note += ' · העוגן ' + fmt(c.anchor);
   if (wv) note += ' · ' + (wv.visits === 0 ? 'אין עוד ביקורים בתקרה של השבוע' : (wv.visits === 1 ? 'ביקור אחד' : wv.visits + ' ביקורים') + ' נשארו השבוע');
   else if (p.status === 'warn') note += ' · בקצב הזה תגיע ל־' + fmt(p.projected);
   const mcls = p.status === 'over' ? 'bad' : (p.status === 'warn' || (wv && wv.visits <= 1)) ? 'warn' : '';
@@ -341,14 +356,18 @@ function runwayChart(s, active) {
 
 function vRunway() {
   const s = S(), txs = store.txs();
-  const head = topBar('הכסף שלי', 'כמה זמן הכסף מחזיק, וממה');
+  const head = topBar('החיסכון', 'מעקב בצד · לא הבסיס של התקציב');
   const seg = `<div class="seg"><button class="${ui.sc === 'none' ? 'on' : ''}" data-a="sc" data-k="none">בלי הכנסה</button><button class="${ui.sc === 'partial' ? 'on' : ''}" data-a="sc" data-k="partial">חלקית · ${fmt(s.income.partial)}</button><button class="${ui.sc === 'target' ? 'on' : ''}" data-a="sc" data-k="target">יעד · ${fmt(s.income.target)}</button></div>`;
   if (s.savings == null) return head + seg + `<div class="card empty-st">כדי לחשב את המסלול צריך את שווי התיק ואת הכרית בעו״ש. הם נשמרים רק בכספת המוצפנת, ולא עוברים בשום שיחה.<div style="margin-top:12px"><button class="btn pri" data-a="savings">הזנה</button></div></div>`;
   const rw = M.runway(s, ui.sc);
   const lbl = M.runwayLabel(rw);
-  const sc = M.score(s, txs);
+  const sc = M.score(s, txs, M.today(), store.incs());
   const mode = M.MODES.find(x => x.k === s.mode) || M.MODES[0];
-  return head + seg
+  const lvl = rw ? (rw.months === Infinity ? 1 : rw.months == null ? 1 : rw.months / 12) : 0.5;
+  const tank = `<div class="tank">${tankSvg(lvl)}<div class="lvl"><p class="k">החיסכון מספיק ל־</p><p class="v">${lbl === 'יציב' ? 'לא נגמר' : esc(lbl) + '<span class="u"> חודשים</span>'}</p></div>
+    <span class="red" style="top:124px">קו אדום · ${s.redLine} חודשים</span>
+    <div class="foot"><span>${rw.landing ? 'אם היה צריך לחיות ממנו, נגמר בערך ב' + M.monthName(rw.landing) : 'בתרחיש הזה הוא לא נגמר'}</span><span class="chip">${ui.sc === 'none' ? 'בלי הכנסה' : ui.sc === 'target' ? 'עם הכנסת יעד' : 'עם הכנסה חלקית'}</span></div></div>`;
+  return head + `<p class="hint" style="margin:0">החודש שלך נבנה מההכנסה. כאן רק עוקבים אחרי החיסכון וההשקעות, ורואים כמה זמן הם היו מחזיקים אם היה צריך.</p>` + seg + tank
     + `<div class="card" style="border-radius:22px;padding:14px 16px">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:8px"><div><p class="stat-k">${rw.redAt ? 'המפלס יגיע לקו האדום' : 'המפלס לא יורד לקו האדום'}</p><p class="stat-v">${rw.redAt ? esc(M.monthName(rw.redAt)) : 'בשנים הקרובות'}</p></div><span class="badge">${lbl === 'יציב' ? 'יציב' : lbl + ' חודשים'}</span></div>
       <div style="margin-top:10px">${runwayChart(s, ui.sc)}</div>
@@ -356,12 +375,11 @@ function vRunway() {
       <div class="legend" style="margin-top:6px"><span style="color:#1F5F66">━ התרחיש שבחרת</span><span>┅ התרחישים האחרים</span><span style="color:#E0574F">┅ קו אדום · ${s.redLine} חודשים</span>${(s.funds || []).some(f => f.target && f.due && !f.done) ? '<span>● קופה</span>' : ''}</div>
     </div>`
     + `<div class="list">
-      <button class="li" data-a="savings"><span class="tl">${ic('wave')}</span><span class="grow"><span class="t"><span>מאיפה אני חי</span><span class="amt">${fmt(s.savings)} ₪</span></span><p class="m">${M.funding(s).has ? 'תיק נטו אחרי מס, ועוד הכרית' : 'עודכן ' + (s.savingsAt ? esc(dayLabel(s.savingsAt)) : '')}. לחץ לעדכון</p></span></button>
+      <button class="li" data-a="savings"><span class="tl">${ic('wave')}</span><span class="grow"><span class="t"><span>התיק והכרית</span><span class="amt">${fmt(s.savings)} ₪</span></span><p class="m">${M.funding(s).has ? 'תיק נטו אחרי מס, ועוד הכרית' : 'עודכן ' + (s.savingsAt ? esc(dayLabel(s.savingsAt)) : '')}. למעקב, לא משפיע על התקציב</p></span></button>
       <button class="li" data-a="withdraw"><span class="tl">${ic('inc')}</span><span class="grow"><span class="t"><span>משיכות מהתיק</span><span class="amt">${fmt(M.withdrawStats(s).sum)} ₪</span></span><p class="m">כמה למשוך החודש, וכמה משכת השנה</p></span></button>
-      <button class="li" data-a="budgetSheet"><span class="tl">${ic('list')}</span><span class="grow"><span class="t"><span>תקציב חודשי</span><span class="amt">${fmt(M.totalBudget(s))} ₪</span></span><p class="m">זה קצב היציאה מהמאגר בכל התרחישים</p></span></button>
+      <button class="li" data-a="budgetSheet"><span class="tl">${ic('list')}</span><span class="grow"><span class="t"><span>עוגנים ותחומים</span><span class="amt">${fmt(M.totalBudget(s))} ₪</span></span><p class="m">החודש הרגיל. בגרף הזה הוא קצב היציאה בכל תרחיש</p></span></button>
       <button class="li" data-a="plans"><span class="tl">${ic('cal')}</span><span class="grow"><span class="t"><span>אירועים צפויים</span><span class="amt">${(s.plans || []).filter(p => !p.done && p.date >= M.today()).length || ''}</span></span><p class="m">הופעות, החזרים ונסיעות שעוד לא קרו, והם נכנסים לגרף</p></span></button>
       <button class="li" data-a="incomes"><span class="tl">${ic('inc')}</span><span class="grow"><span class="t"><span>הכנסות</span><span class="amt">${fmt(M.incTotal(store.incs(), M.ym(M.today())))} ₪</span></span><p class="m">מה נכנס החודש</p></span></button>
-      <button class="li" data-a="mode"><span class="tl">${ic('trend')}</span><span class="grow"><span class="t"><span>מצב חיים: ${esc(mode.name)}</span></span><p class="m" style="white-space:normal">${esc(mode.desc)}</p></span></button>
     </div>`
     + `<button class="card" data-a="advisor" style="all:unset;cursor:pointer;background:var(--surf);border:1px solid var(--line);border-radius:18px;padding:12px 14px"><div style="display:flex;justify-content:space-between;align-items:baseline"><p class="h3">ציון כלכלי</p><p class="stat-v num" style="margin:0">${sc.total}</p></div>${sc.parts.map(p => `<div class="score-part"><span>${esc(p.name)} <span class="sub">· משקל ${p.weight}</span></span><span class="num">${p.val}</span></div>`).join('')}</button>`;
 }
@@ -375,14 +393,14 @@ function vSheet() {
   const sh = ui.sheet, s = S();
   if (sh.type === 'add') return vAdd(sh, s);
   if (sh.type === 'advisor') {
-    const sc = M.score(s, store.txs()), ins = M.insights(s, store.txs());
+    const pl = M.monthPlan(s, store.txs(), store.incs()), sA = M.withAlloc(s, pl); const sc = M.score(s, store.txs(), M.today(), store.incs()), ins = M.insights(sA, store.txs(), M.today(), pl);
     return sheet('היועץ', `<div class="card" style="background:var(--deep);color:#EEF3F2;border:0">${ins.map(t => `<p style="margin:6px 0;line-height:1.5">${esc(t)}</p>`).join('')}</div>
-      <div class="card"><div style="display:flex;justify-content:space-between;align-items:baseline"><p class="h3">ציון כלכלי</p><p class="stat-v num" style="margin:0">${sc.total}</p></div>${sc.parts.map(p => `<div class="score-part"><span>${esc(p.name)} <span class="sub">· משקל ${p.weight}</span></span><span class="num">${p.val}</span></div>`).join('')}<p class="hint" style="margin-top:8px">המשקלות משתנים לפי מצב החיים. הציון מוחלק ולא מעניש על הוצאה מתוכננת מתוך קופה.</p></div>`);
+      <div class="card"><div style="display:flex;justify-content:space-between;align-items:baseline"><p class="h3">ציון כלכלי</p><p class="stat-v num" style="margin:0">${sc.total}</p></div>${sc.parts.map(p => `<div class="score-part"><span>${esc(p.name)} <span class="sub">· משקל ${p.weight}</span></span><span class="num">${p.val}</span></div>`).join('')}<p class="hint" style="margin-top:8px">הרכיב הכבד הוא כמה מההכנסה נשאר להשקעות. הציון לא מעניש על הוצאה מתוכננת מתוך קופה.</p></div>`);
   }
   if (sh.type === 'savings') {
     const f = M.funding(s), p = s.portfolio || {}, c = s.cushion || {};
-    return sheet('מאיפה אני חי', `<form data-form="savings" style="display:flex;flex-direction:column;gap:12px">
-    <p class="hint">הכסף שאתה חי ממנו עכשיו: תיק ההשקעות, והכרית בעו״ש שממנה יורד החיוב. הסכומים נשמרים רק בכספת המוצפנת.</p>
+    return sheet('התיק והכרית', `<form data-form="savings" style="display:flex;flex-direction:column;gap:12px">
+    <p class="hint">למעקב בלבד: התקציב של כל חודש נבנה מההכנסה, לא מכאן. הסכומים נשמרים רק בכספת המוצפנת.</p>
     <div class="card" style="display:flex;flex-direction:column;gap:10px"><b>תיק ההשקעות</b>
     <div class="grid2"><div class="field"><label for="pv">שווי היום (₪)</label><input class="inp num" id="pv" name="pv" inputmode="decimal" value="${esc(p.value || '')}"></div><div class="field"><label for="pc">כמה הפקדת בו בסך הכל</label><input class="inp num" id="pc" name="pc" inputmode="decimal" value="${esc(p.cost || '')}"></div></div>
     <p class="sub">מההפרש מחושב הרווח, וממנו המס שירד במשיכה. אם לא ידוע, השאר ריק, והתיק ייחשב בלי רווח.</p></div>
@@ -410,13 +428,22 @@ function vSheet() {
       <p class="hint">כל 100 ₪ פחות בחודש, במשך שנה, מוסיפים בערך ${st.dayPer100} ימים למאגר.</p>`);
   }
   if (sh.type === 'mode') return sheet('מצב חיים', `<p class="hint">המצב משנה את הדגשים של היועץ ואת המשקלות של הציון.</p><div class="list">${M.MODES.map(m => `<button class="li" data-a="setMode" data-k="${esc(m.k)}"><span class="tl ${s.mode === m.k ? '' : ''}">${s.mode === m.k ? '✓' : ''}</span><span class="grow"><span class="t"><span>${esc(m.name)}</span></span><p class="m" style="white-space:normal">${esc(m.desc)}</p></span></button>`).join('')}</div>`);
-  if (sh.type === 'budget') return sheet('תקציב חודשי', `<form data-form="budget" style="display:flex;flex-direction:column;gap:8px">
-    <p class="hint">תקרה לכל תחום. אפשר לשנות שם, והשינוי שומר את כל ההיסטוריה.</p>
-    <button class="btn full" type="button" data-a="suggest">${DROP(12, 16)} הצעת חלוקה מהיועץ</button>
-    ${ui.sheet.sug ? `<div class="card" style="display:flex;flex-direction:column;gap:6px"><p class="h3">ההצעה, לפי ההוצאות בפועל ומצב החיים</p>${ui.sheet.sug.filter(x => x.sug !== x.cur).map(x => `<div class="score-part" style="align-items:flex-start"><span>${esc(x.name)}<br><span class="sub">${esc(x.why)}</span></span><span class="num" style="white-space:nowrap">${fmt(x.cur)} ← ${fmt(x.sug)}</span></div>`).join('') || '<p class="hint">התקציב הנוכחי כבר תואם להוצאות.</p>'}<p class="sub">סה״כ אחרי ההצעה: ${fmt(ui.sheet.sug.reduce((a, x) => a + x.sug, 0))} ₪ (היום ${fmt(M.totalBudget(s))} ₪)</p>${ui.sheet.sug.some(x => x.sug !== x.cur) ? '<button class="btn pri full" type="button" data-a="suggestApply">להכניס את ההצעה לטופס</button><p class="sub">שום דבר לא נשמר עד שלוחצים על שמירה למטה.</p>' : ''}</div>` : ''}
-    ${s.cats.map((c, i) => `<div class="card" style="display:flex;gap:10px;align-items:center;padding:8px 10px"><span class="tl sm">${ic(c.icon, 16)}</span><input class="inp" style="height:40px;flex:1" name="n${i}" value="${esc(c.name)}" aria-label="שם התחום"><input class="inp num" style="height:40px;width:96px" name="c${i}" inputmode="numeric" value="${esc(c.cap || 0)}" aria-label="תקרה"></div>`).join('')}
-    <p class="sub">סה״כ נוכחי: ${fmt(M.totalBudget(s))} ₪</p>
+  if (sh.type === 'budget') {
+    const pl = M.planOf(s), b = Math.round(pl.band * 100);
+    return sheet('עוגנים ותחומים', `<form data-form="budget" style="display:flex;flex-direction:column;gap:8px">
+    <p class="hint">העוגן הוא החודש הרגיל של כל תחום. האפליקציה מזיזה ממנו את כל התחומים יחד לפי ההכנסה. תחום שמסומן קבוע לא זז בכלל.</p>
+    <button class="btn full" type="button" data-a="suggest">${DROP(12, 16)} הצעה לפי ממוצע חודשיים</button>
+    ${ui.sheet.sug ? `<div class="card" style="display:flex;flex-direction:column;gap:6px"><p class="h3">ההצעה, לפי ממוצע של החודשיים האחרונים</p>${ui.sheet.sug.filter(x => x.sug !== x.cur).map(x => `<div class="score-part" style="align-items:flex-start"><span>${esc(x.name)}<br><span class="sub">${esc(x.why)}</span></span><span class="num" style="white-space:nowrap">${fmt(x.cur)} ← ${fmt(x.sug)}</span></div>`).join('') || '<p class="hint">העוגנים כבר תואמים להוצאות.</p>'}<p class="sub">סה״כ אחרי ההצעה: ${fmt(ui.sheet.sug.reduce((a, x) => a + x.sug, 0))} ₪ (היום ${fmt(M.totalBudget(s))} ₪)</p>${ui.sheet.sug.some(x => x.sug !== x.cur) ? '<button class="btn pri full" type="button" data-a="suggestApply">להכניס את ההצעה לטופס</button><p class="sub">שום דבר לא נשמר עד שלוחצים על שמירה למטה.</p>' : ''}</div>` : ''}
+    ${s.cats.map((c, i) => `<div class="card" style="display:flex;gap:8px;align-items:center;padding:8px 10px"><span class="tl sm">${ic(c.icon, 16)}</span><input class="inp" style="height:40px;flex:1;min-width:0" name="n${i}" value="${esc(c.name)}" aria-label="שם התחום"><input class="inp num" style="height:40px;width:84px" name="c${i}" inputmode="numeric" value="${esc(c.cap || 0)}" aria-label="עוגן"><label class="lock"><input type="checkbox" name="l${i}" ${c.locked ? 'checked' : ''}> קבוע</label></div>`).join('')}
+    <p class="sub">סה״כ עוגנים: ${fmt(M.totalBudget(s))} ₪</p>
+    <p class="day">כללי החלוקה</p>
+    <div class="card" style="display:flex;flex-direction:column;gap:10px">
+    <div class="field"><label for="pb">כמה התחומים זזים מהעוגן, לכל כיוון</label><select class="inp" id="pb" name="band">${[20, 30, 40, 50].map(v => `<option value="${v}" ${b === v ? 'selected' : ''}>עד ${v}%</option>`).join('')}</select></div>
+    <div class="field"><label for="pf">עודף עד הסכום הזה הולך כולו להשקעות (₪)</label><input class="inp num" id="pf" name="floor" inputmode="numeric" value="${esc(pl.investFloor)}"></div>
+    <div class="field"><label for="pm">תקציב לחודש בלי הכנסה (₪)</label><input class="inp num" id="pm" name="mbudget" inputmode="numeric" value="${esc(pl.budget == null ? '' : pl.budget)}" placeholder="ריק = סכום העוגנים"></div>
+    <p class="sub">מעל סכום ההשקעה הזה, חצי מהעודף מרחיב את התחומים, עד התקרה של הטווח.</p></div>
     <button class="btn pri full" type="submit">שמירה</button></form>`);
+  }
   if (sh.type === 'fund') {
     const f = sh.id ? (s.funds || []).find(x => x.id === sh.id) || {} : {};
     return sheet(sh.id ? 'קופה' : 'קופה חדשה', `<form data-form="fund" style="display:flex;flex-direction:column;gap:12px">
@@ -473,18 +500,39 @@ function vSheet() {
       <button class="btn pri full" data-a="weekDone">הבנתי</button>`);
   }
   if (sh.type === 'close') {
-    const c = M.monthClose(s, store.txs(), store.incs(), sh.m);
-    const step = (n, done, title, body) => `<div class="card" style="display:flex;flex-direction:column;gap:8px"><div style="display:flex;gap:10px;align-items:center"><span class="tl sm ${done ? '' : 'warn'}">${done ? ic('check', 16) : n}</span><b>${title}</b></div>${body}</div>`;
-    const rows = c.rows.map(r => `<div class="score-part"><span>${esc(r.name)}</span><span class="num" style="color:${r.cap && r.diff < 0 ? 'var(--bad)' : 'inherit'}">${fmt(r.spent)} / ${fmt(r.cap)}${r.cap && r.diff < 0 ? ' · חריגה ' + fmt(-r.diff) : ''}</span></div>`).join('');
-    const diffPrev = c.prevRoutine ? Math.round((c.routine - c.prevRoutine) / c.prevRoutine * 100) : null;
-    return sheet('סגירת ' + M.monthName(sh.m), `
-      ${step(1, c.imported > 0, 'הדוח של ישראכרט', c.imported ? `<p class="hint">${c.imported} תנועות מהדוח כבר בפנים.</p>` : `<p class="hint">עוד לא יובא דוח לחודש הזה. הדוח יורד באתר של ישראכרט כקובץ אקסל, אחרי החיוב ב־2 לחודש.</p><label class="btn full">${ic('upload', 18)} ייבוא דוח<input type="file" id="importFile" style="display:none"></label>`)}
+    const m = sh.m, next = M.addMonths(m, 1), mHe = M.monthName(m).split(' ')[0], nHe = M.monthName(next).split(' ')[0];
+    const last = m + '-' + String(M.dim(m)).padStart(2, '0');
+    const txs = store.txs(), incs = store.incs();
+    const c = M.monthClose(s, txs, incs, m);
+    const pl = M.monthPlan(s, txs, incs, last), lo = M.monthLeftover(txs, incs, m);
+    const d = ui.closeDraft && ui.closeDraft.m === m ? ui.closeDraft : (ui.closeDraft = { m });
+    const dv = (k, def) => d[k] != null ? d[k] : def;
+    const step = (n, done, title, body) => `<div class="card q"><div class="hd2"><span class="tl sm ${done ? '' : 'warn'}">${done ? ic('check', 16) : n}</span><b>${title}</b></div>${body}</div>`;
+    const offCard = M.inMonth(txs, m).filter(t => t.wallet !== 'isracard').length;
+    const comAl = M.alerts(M.withAlloc(s, pl), txs, last).filter(a => /^(price|back|fam|new|max)/.test(a.k));
+    const sug = M.suggestBudget(s, txs).filter(x => x.sug !== x.cur);
+    const nextPlans = (s.plans || []).filter(x => !x.done && x.dir === 'in' && x.date && M.ym(x.date) === next);
+    const savAge = s.savingsAt ? Math.round((Date.parse(M.today()) - Date.parse(s.savingsAt)) / 864e5) : null;
+    const askSav = savAge == null || savAge > 60 || ui.closeShowSav;
+    const rows = pl.rows.filter(r => r.alloc > 0 || r.spent).sort((a, b) => b.over - a.over || b.spent - a.spent).slice(0, 6).map(r => `<div class="score-part"><span>${esc(r.name)}</span><span class="num" style="color:${r.over ? 'var(--bad)' : 'inherit'}">${fmt(r.spent)} / ${fmt(r.alloc)}${r.over ? ' · חריגה ' + fmt(r.over) : ''}</span></div>`).join('');
+    return sheet('סגירת ' + M.monthName(m), `<p class="hint" style="margin:0">חמש דקות. כל שאלה אפשר לדלג, ומה שדילגת עליו מחכה בפעם הבאה.</p>
+      <p class="part">לסגור את ${esc(mHe)}</p>
+      ${step(1, c.imported > 0, 'הדוח של ישראכרט', c.imported ? `<p class="hint">${c.imported} תנועות מהדוח כבר בפנים.</p>` : `<p class="hint">עוד לא יובא דוח לחודש הזה. הוא יורד באתר של ישראכרט כקובץ אקסל, אחרי החיוב ב־2 לחודש.</p><label class="btn full">${ic('upload', 18)} ייבוא דוח<input type="file" id="importFile" style="display:none"></label>`)}
       ${step(2, c.uncat === 0, 'סיווג', c.uncat ? `<button class="btn full" data-a="closeReview">${c.uncat} תנועות מחכות לסיווג</button>` : '<p class="hint">הכל מסווג.</p>')}
-      ${step(3, true, 'המספרים', `<div class="score-part"><span>שגרה</span><span class="num">${fmt(c.routine)} מתוך ${fmt(c.budget)} ₪</span></div>${c.once ? `<div class="score-part"><span>חד־פעמי</span><span class="num">${fmt(c.once)} ₪</span></div>` : ''}<div class="score-part"><span>הכנסות</span><span class="num">${fmt(c.inc)} ₪</span></div>${diffPrev != null ? `<p class="hint">השגרה ${diffPrev > 0 ? 'עלתה' : 'ירדה'} ב־${Math.abs(diffPrev)}% מ${esc(M.monthName(c.prev).split(' ')[0])}.</p>` : ''}${rows}${c.lotto ? `<p class="hint">לוטו: ${c.lotto} ${c.lotto > 1 ? 'טפסים. הכלל: טופס אחד בחודש.' : 'טופס, ' + fmt(c.lottoAmt) + ' ₪.'}</p>` : ''}`)}
+      ${step(3, !!d.offOk, 'הוצאות מחוץ לכרטיס', `<p class="hint">היו הוצאות בביט, במזומן או בהעברה שלא נרשמו? ${offCard ? 'כבר רשומות ' + offCard + '.' : 'עוד לא נרשמה אף אחת.'}</p><div class="grid2"><button class="btn" data-a="closeGo" data-k="add">+ הוצאה</button><button class="btn" data-a="closeOff">${d.offOk ? '✓ אין עוד' : 'אין עוד'}</button></div>`)}
+      ${step(4, lo.inc > 0, 'הכנסות', `<p class="hint">${lo.inc ? 'נרשמו ' + fmt(lo.inc) + ' ₪ ב' + esc(mHe) + '. נכנסה הכנסה שלא רשמת?' : 'לא נרשמה הכנסה ב' + esc(mHe) + '. אם הייתה, כדאי לרשום אותה עם התאריך שלה.'}</p><button class="btn full" data-a="closeGo" data-k="inc">+ הכנסה</button>`)}
+      ${step(5, true, 'המספרים', `<div class="score-part"><span>נכנס</span><span class="num">${fmt(lo.inc)} ₪</span></div><div class="score-part"><span>יצא</span><span class="num">${fmt(lo.out)} ₪</span></div><div class="score-part" style="font-weight:700"><span>${lo.left >= 0 ? 'נשאר' : 'חסר'}</span><span class="num">${fmt(Math.abs(lo.left))} ₪</span></div>${pl.source === 'income' ? `<p class="hint">היעד להשקעות היה ${fmt(pl.invest)} ₪.${pl.overSum ? ' חריגות הורידו ממנו ' + fmt(pl.overSum) + ' ₪.' : ''}</p>` : ''}${rows}${c.lotto ? `<p class="hint">לוטו: ${c.lotto} ${c.lotto > 1 ? 'טפסים. הכלל: טופס אחד בחודש.' : 'טופס, ' + fmt(c.lottoAmt) + ' ₪.'}</p>` : ''}`)}
+      ${comAl.length ? step(6, false, 'הקבועים', `<p class="hint">${comAl.length} ${comAl.length === 1 ? 'התרעה' : 'התרעות'} על חיובים קבועים: ${esc(comAl.slice(0, 2).map(a => a.title).join(', '))}.</p><button class="btn full" data-a="closeGo" data-k="fixed">לבדוק</button>`) : ''}
       <form data-form="close" style="display:flex;flex-direction:column;gap:12px">
-      ${step(4, false, 'התיק והכרית היום', `<p class="hint">שווי התיק באפליקציה של בית ההשקעות, והיתרה בוואן זירו. נשמר רק בכספת.</p><div class="grid2"><input class="inp num" name="pv" inputmode="decimal" placeholder="שווי התיק" value="${esc((s.portfolio || {}).value || '')}" aria-label="שווי התיק"><input class="inp num" name="cu" inputmode="decimal" placeholder="הכרית בעו״ש" value="${esc((s.cushion || {}).amount || '')}" aria-label="הכרית בעו״ש"></div>`)}
-      ${step(5, false, 'מטרה אחת לחודש הבא', `<p class="hint">משפט אחד שיופיע בראש המסך כל החודש. למשל: לא יותר משלושה ביקורים בחוץ בשבוע.</p><input class="inp" name="focus" maxlength="90" value="${esc(((s.closes || {})[sh.m] || {}).focus || '')}" aria-label="המטרה לחודש הבא">`)}
-      <button class="btn pri full" type="submit">לסגור את ${esc(M.monthName(sh.m).split(' ')[0])}</button></form>`);
+      ${step(comAl.length ? 7 : 6, false, 'כמה העברת להשקעות?', `<p class="hint">${lo.transfer ? 'לפי מה שנשאר, אפשר היה להעביר עד ' + fmt(lo.transfer) + ' ₪.' : 'החודש לא נשאר עודף להעביר.'} הסכום נכנס לציון ולמעקב.</p><input class="inp num" name="invested" inputmode="numeric" placeholder="${esc(lo.transfer || 0)}" value="${esc(dv('invested', ((s.closes || {})[m] || {}).invested ?? ''))}" aria-label="כמה הועבר להשקעות">`)}
+      <p class="part">להכין את ${esc(nHe)}</p>
+      ${step('א', nextPlans.length > 0, 'הכנסה צפויה', `${nextPlans.length ? `<p class="hint">כבר רשום: ${esc(nextPlans.map(x => x.name + ' ' + fmt(x.amount)).join(' · '))}</p>` : '<p class="hint">משכורת, הופעה, כל מה שכבר ידוע. הכנסה שסומנה כסגורה נכנסת לחלוקה מראש.</p>'}<div class="grid2"><input class="inp" name="ename" placeholder="ממה" value="${esc(dv('ename', ''))}" aria-label="ממה ההכנסה"><input class="inp num" name="eamount" inputmode="numeric" placeholder="סכום" value="${esc(dv('eamount', ''))}" aria-label="סכום צפוי"></div><div class="grid2"><input class="inp" name="edate" type="date" value="${esc(dv('edate', next + '-10'))}" aria-label="תאריך צפוי"><label class="check"><input type="checkbox" name="esure" ${dv('esure', true) ? 'checked' : ''}> סגור</label></div>`)}
+      ${step('ב', false, 'משהו גדול בדרך?', `<p class="hint">נסיעה, קנייה, החזר. אירוע שתרשום מופיע בחלוקה ובגרף של החיסכון.</p><button class="btn full" type="button" data-a="closeGo" data-k="plans">אירועים צפויים</button>`)}
+      ${step('ג', !sug.length, 'העוגנים', sug.length ? `<p class="hint">לפי ממוצע של החודשיים האחרונים, ${sug.length} תחומים זזו: ${esc(sug.slice(0, 3).map(x => x.name + ' ' + fmt(x.cur) + ' ← ' + fmt(x.sug)).join(' · '))}.</p><button class="btn full" type="button" data-a="closeGo" data-k="budget">לבדוק ולאשר</button>` : '<p class="hint">העוגנים תואמים לממוצע. אין מה לשנות.</p>')}
+      ${step('ד', false, 'מטרה אחת ל' + esc(nHe), `<p class="hint">משפט אחד שיופיע במסך הראשי כל החודש.</p><input class="inp" name="focus" maxlength="90" value="${esc(dv('focus', ((s.closes || {})[m] || {}).focus || ''))}" aria-label="המטרה לחודש הבא">`)}
+      <p class="part">תמונת מצב · למעקב, לא משפיע על התקציב</p>
+      ${askSav ? step('ה', false, 'התיק והכרית', `<p class="hint">שווי התיק באפליקציה של בית ההשקעות, והיתרה בוואן זירו. אפשר לדלג.</p><div class="grid2"><input class="inp num" name="pv" inputmode="decimal" placeholder="שווי התיק" value="${esc(dv('pv', ''))}" aria-label="שווי התיק"><input class="inp num" name="cu" inputmode="decimal" placeholder="הכרית בעו״ש" value="${esc(dv('cu', ''))}" aria-label="הכרית בעו״ש"></div>`) : `<div class="card q"><p class="hint" style="margin:0">התיק והכרית עודכנו לפני ${savAge} ימים. אין צורך לעדכן עכשיו.</p><button class="btn full" type="button" data-a="closeSav">לעדכן בכל זאת</button></div>`}
+      <button class="btn pri full" type="submit">לסגור את ${esc(mHe)}</button></form>`);
   }
   if (sh.type === 'salary') {
     const sp = M.salaryPlan(s), on = !!(s.salary && s.salary.on);
@@ -524,7 +572,7 @@ function vSheet() {
       ${all.length ? `<div class="list">${all.slice(0, 30).map(i => `<button class="li" data-a="editInc" data-id="${esc(i.id)}"><span class="tl">${ic('inc')}</span><span class="grow"><span class="t"><span>${esc(i.from)}</span><span class="amt">+${fmt(i.amount)} ₪</span></span><p class="m">${esc(dayLabel(i.date))} · ${esc(M.incName(i.kind))}</p></span></button>`).join('')}</div>` : '<div class="card empty-st">עוד לא נרשמה הכנסה.</div>'}`);
   }
   if (sh.type === 'inc') {
-    const i = sh.id ? store.incs().find(x => x.id === sh.id) || {} : { kind: sh.kind || 'career', date: M.today() };
+    const i = sh.id ? store.incs().find(x => x.id === sh.id) || {} : { kind: sh.kind || 'career', date: sh.date || M.today() };
     return sheet(sh.id ? 'הכנסה' : 'הכנסה חדשה', `<form data-form="inc" style="display:flex;flex-direction:column;gap:12px">
       <div class="field"><label for="if">ממי או על מה</label><input class="inp" id="if" name="from" value="${esc(i.from || '')}" placeholder="למשל: הופעה בבר, משמרת" required></div>
       <div class="grid2"><div class="field"><label for="ia">סכום נטו (₪)</label><input class="inp num" id="ia" name="amount" inputmode="decimal" value="${esc(i.amount || '')}" required></div><div class="field"><label for="idt">תאריך</label><input class="inp" id="idt" name="date" type="date" value="${esc(i.date || M.today())}" required></div></div>
@@ -597,11 +645,26 @@ function vSheet() {
     <p class="hint">החבילה שמורה בשרת מוצפנת, ורק הקוד שקיבלת בשיחה פותח אותה. הפענוח קורה כאן בטלפון, והחבילה נמחקת מהשרת אחרי הטעינה.</p>
     <div class="field"><label for="sc">הקוד</label><input class="inp ltr" id="sc" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" required style="font-size:18px;letter-spacing:2px;text-align:center"></div>
     <button class="btn pri full" type="submit" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'פותח…' : 'טעינה'}</button></form>`);
-  if (sh.type === 'explain') return sheet('איך זה מחושב', `<div class="card" style="display:flex;flex-direction:column;gap:10px;line-height:1.6">
-    <p style="margin:0"><b>התקציב</b> הוא סכום התקרות של כל 13 התחומים. משנים אותו בהגדרות, בתקציב ותחומים.</p>
-    <p style="margin:0"><b>מה שהוצאת</b> הוא כל ההוצאות החודש: מהדוח, מאפל פיי, ממה שהוספת ידנית, וגם חד־פעמיות.</p>
-    <p style="margin:0"><b>נשאר</b> זה התקציב פחות מה שהוצאת. אם יצא מינוס, כתוב בכמה חרגת.</p>
-    <p style="margin:0"><b>הקצב</b> מחושב לכל תחום בנפרד. בתחומים משתנים, כמו אוכל בחוץ, הוא לפי 28 הימים האחרונים. בתחומים קבועים, כמו ביטוח וכושר, הוא לפי ההתחייבויות שעוד לא ירדו החודש.</p></div>`);
+  if (sh.type === 'explain') {
+    const pl = M.monthPlan(s, store.txs(), store.incs()), b = Math.round(pl.band * 100);
+    const line = (k, v) => `<div class="score-part"><span>${esc(k)}</span><span class="num">${v}</span></div>`;
+    return sheet('איך החודש מחושב', `<div class="card" style="display:flex;flex-direction:column;gap:2px">
+      ${line(pl.source === 'budget' ? 'התקציב לחודש (אין הכנסה רשומה)' : 'נכנס' + (pl.expected ? ', כולל צפוי' : ''), fmt(pl.income) + ' ₪')}
+      ${line('יורד קודם: קבועים, לא זזים', fmt(pl.fixed) + ' ₪')}
+      ${line('העוגנים של התחומים', fmt(pl.anchors) + ' ₪')}
+      ${line('המצב', esc(M.STATE_NAME[pl.state]) + (pl.pct ? ' · ' + Math.abs(pl.pct) + '% ' + (pl.pct > 0 ? 'מעל' : 'מתחת') : ''))}
+      ${line('הוקצה לתחומים', fmt(pl.allocFlex) + ' ₪')}
+      ${pl.gap ? line('חסר אחרי הצמצום', fmt(pl.gap) + ' ₪') : line('יעד להשקעות', fmt(pl.invest) + ' ₪')}
+      ${pl.overSum ? line('ירד בגלל חריגות עד עכשיו', fmt(pl.overSum) + ' ₪') : ''}
+      ${line(pl.liveInvest < 0 ? 'מהכרית' : 'להשקעות, נכון לעכשיו', fmt(Math.abs(pl.liveInvest)) + ' ₪')}</div>
+    <div class="card" style="display:flex;flex-direction:column;gap:10px;line-height:1.6">
+    <p style="margin:0"><b>הבסיס</b> הוא מה שנכנס החודש, ועוד הכנסה צפויה שסימנת כסגורה. חודש בלי הכנסה רשומה מתחלק לפי ${s.plan && s.plan.budget ? 'התקציב שקבעת לחודש כזה' : 'סכום העוגנים'}.</p>
+    <p style="margin:0"><b>הקבועים</b> יורדים קודם ולא זזים לשום כיוון. אפשר לסמן תחום כקבוע בעוגנים ותחומים.</p>
+    <p style="margin:0"><b>שאר התחומים</b> זזים יחד מהעוגן שלהם: בחודש חלש עד ${b}% למטה, בחודש מרווח עד ${b}% למעלה.</p>
+    <p style="margin:0"><b>העודף</b> הולך קודם להשקעות, עד ${fmt(pl.floor)} ₪. רק מעליהם, חצי מהעודף מרחיב את התחומים.</p>
+    <p style="margin:0"><b>חריגה</b> בתחום, או הוצאה שלא סווגה, יורדת מיד מהסכום להשקעות. חיסכון בתחום אחר לא מכסה עליה עד סוף החודש, ואז נשאר מה שבאמת נשאר.</p></div>
+    <button class="btn full" data-a="budgetSheet">לשנות עוגנים וכללים</button>`);
+  }
   if (sh.type === 'settings') return vSettings(s);
   if (sh.type === 'confirm') return sheet(sh.title, `<p class="hint">${esc(sh.text)}</p><button class="btn ${sh.danger ? 'danger' : 'pri'} full" data-a="confirmYes">${esc(sh.yes)}</button>`);
   if (sh.type === 'pass') return sheet('החלפת סיסמת כספת', `<form data-form="pass" style="display:flex;flex-direction:column;gap:12px">
@@ -615,8 +678,8 @@ function vSheet() {
 
 function vSettings(s) {
   const row = (a, icon, t, m) => `<button class="li" data-a="${a}"><span class="tl">${ic(icon)}</span><span class="grow"><span class="t"><span>${t}</span></span>${m ? `<p class="m">${m}</p>` : ''}</span></button>`;
-  return sheet('הגדרות', `<p class="day">כסף</p><div class="list">${row('savings', 'wave', 'מאיפה אני חי: תיק, כרית וקו אדום', s.savings != null ? fmt(s.savings) + ' ₪' : 'עוד לא הוזן')}${row('budgetSheet', 'list', 'תקציב ותחומים', fmt(M.totalBudget(s)) + ' ₪ בחודש')}${row('mode', 'trend', 'מצב חיים', esc((M.MODES.find(x => x.k === s.mode) || {}).name || ''))}</div>
-  <p class="day">נתונים</p><div class="list"><label class="li" style="cursor:pointer"><span class="tl">${ic('upload')}</span><span class="grow"><span class="t"><span>ייבוא דוח או חבילת פתיחה</span></span><p class="m">קובץ אקסל של ישראכרט, קובץ טבלה מהסקיל, או חבילת הפתיחה</p></span><input type="file" id="importFile" style="display:none"></label>${row('backup', 'box', 'גיבוי מוצפן', 'קובץ אחד שנפתח רק עם מפתח הכספת')}${row('seed', 'lock', 'טעינת חבילת פתיחה בקוד', 'בלי קובץ: מקלידים קוד, והחבילה נטענת')}${row('shortcuts', 'link', 'רישום אוטומטי מהאייפון', 'אפל פיי וביט, בלי להקליד')}${row('closeMonthAny', 'check', 'סגירת חודש', 'הטקס של תחילת החודש, גם באמצע')}</div>
+  return sheet('הגדרות', `<p class="day">כסף</p><div class="list">${row('savings', 'wave', 'החיסכון: תיק, כרית וקו אדום', s.savings != null ? fmt(s.savings) + ' ₪ · למעקב' : 'עוד לא הוזן')}${row('budgetSheet', 'list', 'עוגנים, תחומים וכללי החלוקה', fmt(M.totalBudget(s)) + ' ₪ בחודש רגיל')}${row('closeMonthAny', 'check', 'סגירת חודש', 'השאלון של ה־3 לחודש')}</div>
+  <p class="day">נתונים</p><div class="list"><label class="li" style="cursor:pointer"><span class="tl">${ic('upload')}</span><span class="grow"><span class="t"><span>ייבוא דוח או חבילת פתיחה</span></span><p class="m">קובץ אקסל של ישראכרט, קובץ טבלה מהסקיל, או חבילת הפתיחה</p></span><input type="file" id="importFile" style="display:none"></label>${row('backup', 'box', 'גיבוי מוצפן', 'קובץ אחד שנפתח רק עם מפתח הכספת')}${row('seed', 'lock', 'טעינת חבילת פתיחה בקוד', 'בלי קובץ: מקלידים קוד, והחבילה נטענת')}${row('shortcuts', 'link', 'רישום אוטומטי מהאייפון', 'אפל פיי וביט, בלי להקליד')}</div>
   <p class="day">אבטחה</p><div class="list">${ui.pkEnrolled ? row('pkOff', 'face', 'פתיחה בזיהוי פנים: פעילה', 'לחיצה לכיבוי') : row('pkSetup', 'face', 'פתיחה בזיהוי פנים', 'מומלץ: פותח מהר וננעל לבד')}
   <div class="li" style="cursor:default"><span class="tl">${ic('lock')}</span><span class="grow"><span class="t"><span>נעילה אוטומטית</span></span><p class="m">אחרי כמה דקות ברקע (רק עם זיהוי פנים)</p></span><select class="inp" style="width:90px;height:40px" id="autolock">${[1, 5, 15, 60].map(v => `<option value="${esc(v)}" ${ui.autolock === v ? 'selected' : ''}>${v} דק׳</option>`).join('')}</select></div>
   ${row('passSheet', 'lock', 'החלפת סיסמת כספת', '')}</div>
@@ -671,11 +734,13 @@ function syncDraftFields() {
   if (m) sh.draft.merchant = m.value; if (dt && dt.value) sh.draft.date = dt.value; if (nt) sh.draft.note = nt.value;
 }
 
+// חזרה לשאלון סגירת החודש, אם יצאנו ממנו לפעולה אחת
+function back() { const m = ui.returnTo; ui.returnTo = null; ui.sheet = m && (!ui.sheet || ui.sheet.type !== 'close') ? { type: 'close', m } : null; render(); }
 const A = {
   tab(el) { ui.tab = el.dataset.k; ui.catFilter = null; render(); $('.main').scrollTop = 0; },
   txView(el) { ui.txView = el.dataset.k; render(); },
   add() { openAdd(null); },
-  closeSheet() { ui.sheet = null; ui.inboxToken = null; render(); },
+  closeSheet() { ui.inboxToken = null; back(); },
   closeOv(el, ev) { if (ev.target === el) A.closeSheet(); },
   allCats() { ui.allCats = !ui.allCats; render(); },
   catTx(el) { ui.tab = 'tx'; ui.txView = 'list'; ui.txMonth = M.ym(M.today()); ui.catFilter = el.dataset.k; render(); },
@@ -728,7 +793,7 @@ const A = {
     try {
       const id = await store.saveTx(t);
       if (sh.catManual && d.kind !== 'once') { const g = M.categorize(s, d.merchant, { guess: false }); if (!g || g.src !== 'rule' || g.cat !== d.cat) { await store.saveSettings(M.learnRule(s, d.merchant, d.cat, d.kind)); await recat(M.ruleKey(d.merchant)); } }
-      ui.sheet = null; render();
+      back();
       toast(sh.id ? 'נשמר' : 'נוסף: ' + fmt(amount, amount % 1 ? 2 : 0) + ' ₪', sh.id ? null : () => store.deleteTx(id).then(render));
     } catch (e) { fail(e); }
   },
@@ -742,15 +807,15 @@ const A = {
     const n0 = await recat(M.ruleKey(t.merchant));
     if (n0) toast('עודכנו עוד ' + n0 + ' תנועות של ' + t.merchant);
     const n = M.inMonth(store.txs(), ui.txMonth).find(x => !x.cat || x.guess);
-    ui.sheet = n ? { type: 'review', id: n.id } : null; render();
+    if (n) { ui.sheet = { type: 'review', id: n.id }; render(); } else back();
   },
   async reviewOnce() {
     const t = store.tx(ui.sheet.id);
     await store.saveTx(Object.assign({}, t, { cat: 'shop', kind: 'once', guess: false }));
     const n = M.inMonth(store.txs(), ui.txMonth).find(x => !x.cat || x.guess);
-    ui.sheet = n ? { type: 'review', id: n.id } : null; render();
+    if (n) { ui.sheet = { type: 'review', id: n.id }; render(); } else back();
   },
-  reviewSkip() { ui.sheet = null; render(); },
+  reviewSkip() { back(); },
   newFund() { ui.sheet = { type: 'fund' }; render(); },
   editFund(el) { ui.sheet = { type: 'fund', id: el.dataset.id }; render(); },
   async fundDone() { const s = S(); await store.saveSettings({ funds: s.funds.map(f => f.id === ui.sheet.id ? Object.assign({}, f, { done: !f.done }) : f) }); ui.sheet = null; render(); },
@@ -764,7 +829,17 @@ const A = {
   weekDone() { ui.weekSeen = M.weekKey(); kv.set('weekSeen', ui.weekSeen); ui.sheet = null; render(); },
   closeMonth() { ui.sheet = { type: 'close', m: M.addMonths(M.ym(M.today()), -1) }; render(); },
   closeMonthAny() { const t = M.ym(M.today()), prev = M.addMonths(t, -1); ui.sheet = { type: 'close', m: (S().closes || {})[prev] ? t : prev }; render(); },
-  closeReview() { ui.txMonth = ui.sheet.m; A.review(); },
+  closeReview() { ui.returnTo = ui.sheet.m; ui.txMonth = ui.sheet.m; A.review(); },
+  closeOff() { ui.closeDraft.offOk = !ui.closeDraft.offOk; render(); },
+  closeSav() { ui.closeShowSav = true; render(); },
+  closeGo(el) {
+    const m = ui.sheet.m, k = el.dataset.k; ui.returnTo = m;
+    if (k === 'add') { openAdd(null); ui.sheet.draft.wallet = 'bit'; ui.sheet.draft.date = M.dim(m) && m < M.ym(M.today()) ? m + '-' + String(M.dim(m)).padStart(2, '0') : M.today(); return render(); }
+    if (k === 'inc') { ui.sheet = { type: 'inc', kind: 'job', date: m < M.ym(M.today()) ? m + '-' + String(M.dim(m)).padStart(2, '0') : M.today() }; return render(); }
+    if (k === 'fixed') { ui.returnTo = null; ui.sheet = null; ui.tab = 'tx'; ui.txView = 'fixed'; return render(); }
+    if (k === 'plans') { ui.sheet = { type: 'plans' }; return render(); }
+    if (k === 'budget') { ui.sheet = { type: 'budget', sug: M.suggestBudget(S(), store.txs()) }; return render(); }
+  },
   salary() { ui.sheet = { type: 'salary' }; render(); },
   async salaryPaid() { const s = S(), m = M.ym(M.today()); const sp = Object.assign({}, s.salaryPaid || {}); if (sp[m]) delete sp[m]; else sp[m] = M.today(); await store.saveSettings({ salaryPaid: sp }); render(); toast(sp[m] ? 'סומן: המשכורת הועברה' : 'הסימון בוטל'); },
   plans() { ui.sheet = { type: 'plans' }; render(); },
@@ -804,7 +879,7 @@ const A = {
   rkDone() { if (!document.getElementById('rkok').checked) return toast('סמן שמירה לפני שממשיכים'); ui.recoveryKey = null; enterMain(); },
   async importGo() {
     const p = ui.sheet.preview; ui.busy = true; render();
-    try { const n = await store.applyImport(p.apply); if (p.apply.settingsPatch) await recat(); if (p.apply.seedId) api.deleteSeed(p.apply.seedId).catch(() => {}); ui.busy = false; ui.sheet = null; ui.tab = p.apply.create && p.apply.create.length || p.apply.replace ? 'tx' : 'runway'; ui.txView = 'list'; ui.txMonth = p.month || ui.txMonth; render(); toast('יובאו ' + n + ' רשומות'); }
+    try { const n = await store.applyImport(p.apply); if (p.apply.settingsPatch) await recat(); if (p.apply.seedId) api.deleteSeed(p.apply.seedId).catch(() => { ui.seedWarn = true; toast('החבילה נטענה, אבל לא נמחקה מהשרת. היא נשארת מוצפנת ונעולה בקוד, וכדאי לבקש למחוק אותה'); }); ui.busy = false; ui.sheet = null; ui.tab = p.apply.create && p.apply.create.length || p.apply.replace ? 'tx' : 'runway'; ui.txView = 'list'; ui.txMonth = p.month || ui.txMonth; render(); toast('יובאו ' + n + ' רשומות'); }
     catch (e) { fail(e); }
   }
 };
@@ -939,8 +1014,11 @@ const F = {
   },
   async budget(fd) {
     const s = S();
-    const cats = s.cats.map((c, i) => Object.assign({}, c, { name: String(fd.get('n' + i) || c.name).trim() || c.name, cap: Math.max(0, Number(fd.get('c' + i)) || 0) }));
-    await store.saveSettings({ cats }); ui.sheet = null; render(); toast('התקציב עודכן');
+    const cats = s.cats.map((c, i) => Object.assign({}, c, { name: String(fd.get('n' + i) || c.name).trim() || c.name, cap: Math.max(0, Number(fd.get('c' + i)) || 0), locked: !!fd.get('l' + i) }));
+    const n = k => { const v = Number(String(fd.get(k) || '').replace(/[,₪\s]/g, '')); return isFinite(v) && v >= 0 ? v : null; };
+    const mb = String(fd.get('mbudget') || '').trim() ? n('mbudget') : null;
+    const plan = { band: Math.min(0.5, Math.max(0, (n('band') || 40) / 100)), investFloor: n('floor') == null ? M.PLAN_DEFAULT.investFloor : n('floor'), budget: mb };
+    await store.saveSettings({ cats, plan }); back(); toast('העוגנים והכללים עודכנו');
   },
   async fund(fd) {
     const s = S(), sh = ui.sheet;
@@ -970,14 +1048,16 @@ const F = {
   async close(fd) {
     const s = S(), m = ui.sheet.m;
     const num = k => { const v = Number(String(fd.get(k) || '').replace(/[,₪\s]/g, '')); return String(fd.get(k) || '').trim() && isFinite(v) && v >= 0 ? v : null; };
-    const patch = { closes: Object.assign({}, s.closes || {}, { [m]: { at: M.today(), focus: String(fd.get('focus') || '').trim() } }) };
+    const patch = { closes: Object.assign({}, s.closes || {}, { [m]: { at: M.today(), focus: String(fd.get('focus') || '').trim(), invested: num('invested') } }) };
     const pv = num('pv'), cu = num('cu'), f = M.funding(s);
     if (pv != null) patch.portfolio = { value: pv, cost: s.portfolio ? Math.min(f.cost, pv) : pv, at: M.today() };
     if (cu != null) patch.cushion = { amount: cu, floor: f.floor, at: M.today() };
     if (pv != null || cu != null) patch.savingsAt = M.today();
+    const ea = num('eamount'), ed = String(fd.get('edate') || '');
+    if (ea && /^\d{4}-\d{2}-\d{2}$/.test(ed)) patch.plans = (s.plans || []).concat({ id: store.uid(), name: String(fd.get('ename') || '').trim() || 'הכנסה צפויה', date: ed, amount: ea, dir: 'in', sure: !!fd.get('esure') });
     const lot = M.inMonth(store.txs(), m).find(t => t.cat === 'lotto' && Number(t.amount) > 0);
     if (lot) patch.lottoLast = Number(lot.amount);
-    await store.saveSettings(patch); ui.sheet = null; render(); toast(M.monthName(m).split(' ')[0] + ' נסגר');
+    await store.saveSettings(patch); ui.closeDraft = null; ui.closeShowSav = false; ui.returnTo = null; ui.sheet = null; render(); toast(M.monthName(m).split(' ')[0] + ' נסגר');
   },
   async salary(fd) {
     const s = S();
@@ -999,7 +1079,7 @@ const F = {
     await store.saveInc(i);
     const s = S();
     if (!sh.id && fd.get('toSav')) { const f = M.funding(s); await store.saveSettings(s.cushion || s.portfolio ? { cushion: { amount: M.r2(f.cushion + i.amount), floor: f.floor, at: M.today() } } : { savings: M.r2(Number(s.savings || 0) + i.amount), savingsAt: M.today() }); }
-    ui.sheet = { type: 'incomes' }; render(); toast('נרשמה הכנסה: ' + fmt(i.amount) + ' ₪');
+    if (ui.returnTo) back(); else { ui.sheet = { type: 'incomes' }; render(); } toast('נרשמה הכנסה: ' + fmt(i.amount) + ' ₪');
   },
   before(fd) {
     const s = S(), sh = ui.sheet;
@@ -1034,7 +1114,14 @@ root.addEventListener('change', ev => {
   if (ev.target.id === 'importFile' && ev.target.files[0]) { const f = ev.target.files[0]; ev.target.value = ''; onImport(f); }
   if (ev.target.id === 'autolock') { ui.autolock = Number(ev.target.value); kv.set('autolock', ui.autolock); toast('נשמר'); }
 });
+function closeDraftCapture(ev) {
+  const f = ev.target.form;
+  if (!f || f.dataset.form !== 'close' || !ui.closeDraft || !ev.target.name) return;
+  ui.closeDraft[ev.target.name] = ev.target.type === 'checkbox' ? ev.target.checked : ev.target.value;
+}
+root.addEventListener('change', closeDraftCapture);
 root.addEventListener('input', ev => {
+  closeDraftCapture(ev);
   if (ev.target.id === 'mer' && ui.sheet && ui.sheet.type === 'add') {
     const d = ui.sheet.draft; d.merchant = ev.target.value;
     if (!ui.sheet.catManual) { const g = M.categorize(S(), d.merchant, { guess: false }); d.cat = g ? g.cat : null; const sub = root.querySelector('.big .m'); if (sub) sub.textContent = (g ? M.catOf(S(), g.cat).name : 'בחר תחום') + ' · ' + dayLabel(d.date); root.querySelectorAll('[data-a="dCat"]').forEach(b => b.classList.toggle('on', b.dataset.k === d.cat)); }

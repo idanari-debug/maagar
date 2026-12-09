@@ -35,19 +35,20 @@ export const MODES = [
   { k: 'self', name: 'עצמאי', desc: 'הכנסה משתנה מלקוחות. הכי חשוב: כרית, הפרשה למס ומשכורת קבועה לעצמך.' }
 ];
 
-// משקלות הציון לפי מצב החיים
-const WEIGHTS = {
-  bridge: { runway: 35, pace: 30, goals: 10, fixed: 10, log: 15 },
-  transition: { runway: 25, pace: 30, goals: 20, fixed: 10, log: 15 },
-  stable: { runway: 15, pace: 25, goals: 35, fixed: 10, log: 15 },
-  self: { runway: 30, pace: 25, goals: 15, fixed: 10, log: 20 }
-};
-const PART_NAMES = { runway: 'מסלול וכרית', pace: 'קצב מול התקציב', goals: 'התקדמות לקופות', fixed: 'סדר בקבועים', log: 'שלמות הרישום' };
+// משקלות הציון. ההכנסה היא הבסיס, ולכן הרכיב הכבד הוא כמה מההכנסה נשאר להשקעות.
+const WEIGHTS = { save: 30, pace: 30, goals: 10, fixed: 10, log: 20 };
+const PART_NAMES = { save: 'השקעות מתוך ההכנסה', pace: 'קצב מול התקציב', goals: 'התקדמות לקופות', fixed: 'סדר בקבועים', log: 'שלמות הרישום' };
+
+// תחומים שלא זזים עם ההכנסה, לא למטה ולא למעלה: התחייבויות קבועות וכלל הלוטו
+export const LOCKED_DEFAULT = new Set(['ins', 'fit', 'subs', 'lotto']);
+// כללי החלוקה: כמה התחומים זזים מהעוגן, כמה עודף הולך קודם להשקעות, ותקציב לחודש בלי הכנסה
+export const PLAN_DEFAULT = { band: 0.4, investFloor: 2000, budget: null };
 
 export function defaultSettings() {
   return {
     type: 'settings', mode: 'bridge',
-    cats: DEFAULT_CATS.map(c => Object.assign({ cap: 0 }, c)),
+    plan: Object.assign({}, PLAN_DEFAULT),
+    cats: DEFAULT_CATS.map(c => Object.assign({ cap: 0, locked: LOCKED_DEFAULT.has(c.k) }, c)),
     rules: [], commitments: [], funds: [],
     savings: null, savingsAt: null, redLine: 3,
     income: { partial: 1500, target: 6000 },
@@ -305,20 +306,19 @@ export function alerts(settings, txs, now = today()) {
 
 // ---------- ציון ----------
 const clamp = (x, a = 0, b = 100) => Math.max(a, Math.min(b, x));
-export function score(settings, txs, now = today()) {
-  const w = WEIGHTS[settings.mode] || WEIGHTS.bridge;
-  const rw = runway(settings, settings.mode === 'stable' ? 'target' : 'none', null, now);
-  const months = rw ? (rw.months === Infinity ? 24 : rw.months == null ? 24 : rw.months) : null;
-  const target = settings.mode === 'stable' ? 6 : 9;
+export function score(settings, txs, now = today(), incs = []) {
+  const w = WEIGHTS;
+  const pl = monthPlan(settings, txs, incs, now);
+  const sA = withAlloc(settings, pl);
   const parts = {};
-  parts.runway = months == null ? 50 : clamp(months / target * 100);
-  const cats = activeCats(settings).filter(c => c.cap > 0 && c.k !== 'fund');
+  parts.save = pl.source === 'budget' ? 50 : pl.invest > 0 ? clamp(pl.liveInvest / pl.invest * 100) : pl.gap > 0 ? clamp(40 - (pl.overSum / Math.max(1, pl.allocFlex)) * 200) : clamp(60 - (pl.overSum / Math.max(1, pl.allocFlex)) * 200);
+  const cats = activeCats(sA).filter(c => c.cap > 0 && c.k !== 'fund');
   let pen = 0, tot = 0;
-  for (const c of cats) { const p = pace(settings, txs, c, now); tot += c.cap; pen += Math.max(0, p.projected - c.cap); }
+  for (const c of cats) { const p = pace(sA, txs, c, now); tot += c.cap; pen += Math.max(0, p.projected - c.cap); }
   parts.pace = tot ? clamp(100 - pen / tot * 250) : 70;
   const funds = (settings.funds || []).filter(f => !f.done && f.target > 0);
   parts.goals = funds.length ? clamp(funds.reduce((s, f) => s + Math.min(1, (f.saved || 0) / f.target), 0) / funds.length * 100 + 20) : 60;
-  const al = alerts(settings, txs, now).filter(a => !String(a.k).startsWith('over:'));
+  const al = alerts(sA, txs, now).filter(a => !String(a.k).startsWith('over:'));
   parts.fixed = clamp(100 - al.length * 18);
   const n0 = dayNum(now);
   const days = new Set(live(txs).filter(t => dayNum(t.date) > n0 - 14).map(t => t.date)).size;
@@ -328,8 +328,14 @@ export function score(settings, txs, now = today()) {
   return { total: Math.round(total / wsum), parts: Object.keys(w).map(k => ({ k, name: PART_NAMES[k], val: Math.round(parts[k]), weight: w[k] })) };
 }
 
+// אותן הגדרות, כשהתקרה של כל תחום היא מה שהוקצה לו החודש ולא העוגן. כך הקצב, ההתרעות והביקורים מחושבים מול החודש האמיתי.
+export function withAlloc(settings, pl) {
+  const by = {}; for (const r of pl.rows) by[r.k] = r.alloc;
+  return Object.assign({}, settings, { cats: (settings.cats || []).map(c => by[c.k] != null ? Object.assign({}, c, { anchor: c.cap, cap: by[c.k] }) : c) });
+}
+
 // ---------- תובנות ליועץ ----------
-export function insights(settings, txs, now = today()) {
+export function insights(settings, txs, now = today(), pl = null) {
   const out = [];
   const m = ym(now);
   const cats = activeCats(settings).filter(c => c.cap > 0 && c.k !== 'fund');
@@ -347,7 +353,12 @@ export function insights(settings, txs, now = today()) {
   const prev = addMonths(m, -1);
   const a = routineTotal(txs, prev), b = routineTotal(txs, addMonths(m, -2));
   if (a && b && Math.abs(a - b) / b > 0.15) out.push('השגרה ב' + monthName(prev).split(' ')[0] + ' הייתה ' + (a > b ? 'גבוהה' : 'נמוכה') + ' ב־' + Math.round(Math.abs(a - b) / b * 100) + '% מהחודש שלפניו.');
-  if (settings.savings == null) out.push('עוד לא הזנת את שווי התיק ואת הכרית. בלעדיהם אי אפשר לחשב כמה זמן המאגר מחזיק.');
+  if (pl) {
+    if (pl.source === 'budget') out.push('עוד לא נרשמה הכנסה החודש, אז החלוקה לפי התקציב שקבעת. הכנסה שתירשם תעדכן הכל מיד.');
+    else if (pl.overSum > 0 && pl.invest > 0) out.push('החריגות החודש הורידו ' + ils(pl.overSum) + ' ₪ מהסכום להשקעות. נשארו ' + ils(Math.max(0, pl.liveInvest)) + ' ₪ מתוך ' + ils(pl.invest) + ' ₪.');
+    else if (pl.gap > 0) out.push('ההכנסה החודש לא מכסה גם אחרי צמצום של ' + Math.round(pl.band * 100) + '% בכל התחומים. חסרים ' + ils(pl.gap) + ' ₪, שיגיעו מהכרית.');
+    else if (pl.invest > 0) out.push('החודש מכוון להשקיע ' + ils(pl.invest) + ' ₪. כל חריגה תרד מהסכום הזה, וכל מה שנחסך יתווסף לו בסוף החודש.');
+  }
   if (!out.length) out.push('שבוע שקט: כל התחומים בקצב של התקציב.');
   return out;
 }
@@ -383,6 +394,72 @@ export const INC_KINDS = [
 export const incName = k => (INC_KINDS.find(x => x.k === k) || INC_KINDS[2]).name;
 export const incIn = (incs, m) => incs.filter(i => ym(i.date) === m);
 export const incTotal = (incs, m) => r2(incIn(incs, m).reduce((s, i) => s + Number(i.amount), 0));
+
+// ---------- תוכנית החודש: ההכנסה היא הבסיס ----------
+// 1. כמה כסף יש לחודש: מה שנכנס, ועוד הכנסה צפויה שסומנה כסגורה. בלי הכנסה: התקציב שקבעת.
+// 2. תחומים נעולים (ביטוחים, כושר, מינויים) יורדים מלמעלה ולא זזים.
+// 3. התחומים הגמישים זזים יחד מהעוגן שלהם (התקרה שבהגדרות), עד הטווח שקבעת לכל כיוון.
+// 4. עודף הולך קודם להשקעות, עד רצפת ההשקעה. רק מעליה, חצי מהעודף מרחיב את התחומים.
+// 5. חריגה בתחום, או הוצאה שלא סווגה, יורדות מיד מהשקעות החודש.
+export const planOf = settings => Object.assign({}, PLAN_DEFAULT, settings.plan || {});
+const r10 = x => Math.round(x / 10) * 10;
+
+export function monthPlan(settings, txs, incs, now = today()) {
+  const m = ym(now), p = planOf(settings);
+  const band = Math.min(0.5, Math.max(0, Number(p.band) || 0));
+  const floor = Math.max(0, Number(p.investFloor) || 0);
+  const cats = activeCats(settings);
+  const locked = cats.filter(c => c.locked), flex = cats.filter(c => !c.locked);
+  const F = r2(locked.reduce((s, c) => s + (Number(c.cap) || 0), 0));
+  const A = r2(flex.reduce((s, c) => s + (Number(c.cap) || 0), 0));
+  const got = incTotal(incs || [], m);
+  const expected = r2((settings.plans || []).filter(x => !x.done && x.dir === 'in' && x.sure !== false && x.date && ym(x.date) === m && x.date >= now).reduce((s, x) => s + (Number(x.amount) || 0), 0));
+  let source = 'income', I = r2(got + expected);
+  if (I <= 0) { source = 'budget'; I = p.budget != null && Number(p.budget) > 0 ? Number(p.budget) : r2(F + A); }
+  const V = r2(I - F);
+  let k = 1, invest = 0, gap = 0;
+  if (A <= 0) invest = Math.max(0, V);
+  else if (V >= A) {
+    const extra = Math.max(0, V - A - floor);
+    k = 1 + Math.min(band, extra / 2 / A);
+    invest = V - A * k;
+  } else {
+    k = Math.max(1 - band, V / A);
+    gap = Math.max(0, A * k - V);
+  }
+  const sp = spentByCat(txs, m);
+  const rows = cats.map(c => {
+    const anchor = Number(c.cap) || 0;
+    const alloc = c.locked ? anchor : r10(anchor * k);
+    const spent = r2(sp[c.k] || 0);
+    return { k: c.k, name: c.name, icon: c.icon, locked: !!c.locked, anchor, alloc, spent, left: r2(alloc - spent), over: r2(Math.max(0, spent - alloc)) };
+  });
+  // העיגול ל־10 לא אמור לשנות את הסכום להשקעות: מה שהעיגול לקח או נתן נספר שם
+  const allocFlex = r2(rows.filter(r => !r.locked).reduce((s, r) => s + r.alloc, 0));
+  if (A > 0 && V >= A) invest = V - allocFlex; else if (A > 0) gap = Math.max(0, allocFlex - V);
+  invest = r2(Math.max(0, invest)); gap = r2(gap);
+  const unsorted = r2(sp.none || 0);
+  const over = rows.filter(r => r.over > 0).sort((a, b) => b.over - a.over);
+  const overSum = r2(over.reduce((s, r) => s + r.over, 0) + unsorted);
+  const liveInvest = r2(invest - gap - overSum);
+  const spentFlex = r2(rows.filter(r => !r.locked).reduce((s, r) => s + r.spent, 0));
+  const day = Number(now.slice(8, 10)), daysLeft = dim(m) - day + 1;
+  const left = r2(allocFlex - spentFlex);
+  const state = gap > 0 ? 'short' : k < 0.995 ? 'tight' : k > 1.005 ? 'roomy' : 'normal';
+  return {
+    m, source, income: I, got, expected, fixed: F, anchors: A, k: Math.round(k * 1000) / 1000, pct: Math.round((k - 1) * 100),
+    band, floor, invest, gap, rows, over, unsorted, overSum, liveInvest, allocFlex, spentFlex, left,
+    perDay: left > 0 ? Math.floor(left / daysLeft) : 0, daysLeft, state,
+    spentAll: monthTotal(txs, m)
+  };
+}
+export const STATE_NAME = { short: 'חודש חסר', tight: 'חודש מצומצם', normal: 'חודש רגיל', roomy: 'חודש מרווח' };
+
+// סוף חודש: כמה באמת נשאר, כלומר מה שנכנס פחות כל מה שיצא. זה הסכום שאפשר להעביר להשקעות.
+export function monthLeftover(txs, incs, m) {
+  const inc = incTotal(incs || [], m), out = monthTotal(txs, m);
+  return { inc, out, left: r2(inc - out), transfer: inc > 0 ? Math.max(0, Math.floor((inc - out) / 50) * 50) : 0 };
+}
 
 // ---------- משכורת לעצמך ----------
 // סכום קבוע שעובר פעם בחודש מהחיסכון לחשבון השוטף. ברירת מחדל: התקציב, מעוגל למעלה ל־50.
@@ -466,12 +543,11 @@ export function careerBook(txs, incs, year) {
 // ---------- הצעת חלוקה ----------
 // לכל תחום: ממוצע שני החודשים המלאים האחרונים, התאמה למצב החיים, ועיגול ל־10.
 // בתחום שיש בו התחייבויות: סכום ההתחייבויות הפעילות, כי עליהן אין מה להתמקח.
-const TRIM = { bridge: { eat: .9, fun: .85, shop: .8, groom: .9, bit: .9 }, transition: { eat: .95, fun: .9, shop: .9 }, stable: {}, self: { eat: .95, fun: .9 } };
 export function suggestBudget(settings, txs, now = today()) {
   const m1 = addMonths(ym(now), -1), m2 = addMonths(ym(now), -2);
   const a = spentByCat(txs, m1), b = spentByCat(txs, m2);
   const has2 = inMonth(txs, m2).length > 0;
-  const trim = TRIM[settings.mode] || {};
+  const trim = {}; // העיקרון החדש: ההצעה היא ממוצע אמיתי, והקיצוץ קורה בחלוקה החודשית ולא בעוגן
   return activeCats(settings).map(c => {
     const cur = Number(c.cap) || 0;
     const fixed = (settings.commitments || []).filter(x => x.cat === c.k && x.payer === 'me' && x.status === 'active').reduce((s, x) => s + (Number(x.monthly) || 0), 0);
@@ -479,6 +555,7 @@ export function suggestBudget(settings, txs, now = today()) {
     if (c.k === 'fund') { why = 'הקרן נקבעת לפי הקופות, לא לפי ההיסטוריה'; }
     else if (c.k === 'lotto') { sug = Number(settings.lottoLast) || cur; why = 'לפי כלל הלוטו: הטופס הקודם'; }
     else if (fixed > 0) { sug = Math.ceil(fixed / 10) * 10; why = 'סכום ההתחייבויות הפעילות: ' + ils(fixed, 2) + ' ₪'; }
+    else if (c.locked) { const last = Math.ceil((a[c.k] || 0) / 10) * 10; sug = Math.max(cur, last); why = last > cur ? 'תחום קבוע: בחודש שעבר יצא יותר מהעוגן' : 'תחום קבוע: לא יורד לפי ממוצע'; }
     else {
       const has1 = inMonth(txs, m1).length > 0;
       const avg = has2 ? ((a[c.k] || 0) + (b[c.k] || 0)) / 2 : has1 ? (a[c.k] || 0) : pace(settings, txs, c, now).projected;
@@ -504,7 +581,7 @@ const kOk = v => /^[a-z][a-z0-9_]{0,23}$/.test(String(v || ''));
 export function cleanSettings(raw) {
   const d = defaultSettings(), s = Object.assign({}, d, raw || {});
   s.mode = MODES.some(m => m.k === s.mode) ? s.mode : 'bridge';
-  s.cats = (Array.isArray(s.cats) ? s.cats : d.cats).filter(c => c && kOk(c.k)).slice(0, 40).map(c => ({ k: c.k, name: str(c.name, 40) || c.k, icon: ICONS.has(c.icon) ? c.icon : 'dot', cap: num(c.cap, 0, 0, 1e6), period: c.period === 'week' ? 'week' : undefined, hidden: !!c.hidden }));
+  s.cats = (Array.isArray(s.cats) ? s.cats : d.cats).filter(c => c && kOk(c.k)).slice(0, 40).map(c => ({ k: c.k, name: str(c.name, 40) || c.k, icon: ICONS.has(c.icon) ? c.icon : 'dot', cap: num(c.cap, 0, 0, 1e6), period: c.period === 'week' ? 'week' : undefined, hidden: !!c.hidden, locked: typeof c.locked === 'boolean' ? c.locked : LOCKED_DEFAULT.has(c.k) }));
   if (!s.cats.length) s.cats = d.cats;
   const catK = new Set(s.cats.map(c => c.k));
   s.rules = (Array.isArray(s.rules) ? s.rules : []).filter(r => r && r.match && catK.has(r.cat)).slice(0, 2000).map(r => ({ match: str(normMerchant(r.match), 60), cat: r.cat, kind: KINDS[r.kind] ? r.kind : 'var' }));
@@ -512,7 +589,7 @@ export function cleanSettings(raw) {
   s.funds = (Array.isArray(s.funds) ? s.funds : []).filter(f => f && idOk(f.id)).slice(0, 50).map(f => ({ id: f.id, name: str(f.name, 40), icon: ICONS.has(f.icon) ? f.icon : 'box', target: num(f.target, 0, 0, 1e7), saved: num(f.saved, 0, 0, 1e7), due: ymOk(f.due) ? f.due : '', done: !!f.done }));
   s.plans = (Array.isArray(s.plans) ? s.plans : []).filter(p => p && idOk(p.id) && dateOk(p.date)).slice(0, 200).map(p => ({ id: p.id, name: str(p.name, 60), date: p.date, amount: num(p.amount, 0, 0, 1e7), dir: p.dir === 'in' ? 'in' : 'out', sure: p.sure !== false, done: !!p.done }));
   const closes = {};
-  for (const [k, v] of Object.entries(s.closes && typeof s.closes === 'object' ? s.closes : {})) if (ymOk(k) && v) closes[k] = { at: dateOk(v.at) ? v.at : '', focus: str(v.focus, 90) };
+  for (const [k, v] of Object.entries(s.closes && typeof s.closes === 'object' ? s.closes : {})) if (ymOk(k) && v) closes[k] = { at: dateOk(v.at) ? v.at : '', focus: str(v.focus, 90), invested: v.invested == null || v.invested === '' ? null : num(v.invested, null, 0, 1e7) };
   s.closes = closes;
   const paid = {};
   for (const [k, v] of Object.entries(s.salaryPaid && typeof s.salaryPaid === 'object' ? s.salaryPaid : {})) if (ymOk(k) && v) paid[k] = dateOk(v) ? v : true;
@@ -524,6 +601,8 @@ export function cleanSettings(raw) {
   s.redLine = num(s.redLine, 3, 1, 24);
   const inc = s.income && typeof s.income === 'object' ? s.income : {};
   s.income = { partial: num(inc.partial, 1500, 0, 1e6), target: num(inc.target, 6000, 0, 1e6) };
+  const pl = s.plan && typeof s.plan === 'object' ? s.plan : {};
+  s.plan = { band: num(pl.band, PLAN_DEFAULT.band, 0, 0.5), investFloor: num(pl.investFloor, PLAN_DEFAULT.investFloor, 0, 1e6), budget: pl.budget == null || pl.budget === '' ? null : num(pl.budget, null, 0, 1e6) };
   s.lottoLast = s.lottoLast == null ? null : num(s.lottoLast, null, 0, 1e5);
   s.nick = str(s.nick, 30);
   const pf = s.portfolio && typeof s.portfolio === 'object' ? s.portfolio : null;
